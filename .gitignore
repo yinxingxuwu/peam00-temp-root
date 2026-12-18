@@ -1,0 +1,10 @@
+# build / run artifacts
+*.log
+*.idsig
+*.class
+*.dex
+*.keystore
+__pycache__/
+build/out/
+exploit/auto/
+rootapp/build/out/
