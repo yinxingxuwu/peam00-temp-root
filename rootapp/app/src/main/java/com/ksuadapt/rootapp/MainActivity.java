@@ -62,10 +62,6 @@ public class MainActivity extends Activity {
     private static final int REQ = 100;
     private static final int REQ_BOOT = 1001;
     private static final String DIR = "/data/local/tmp/cb1";
-    private static final String[] PAYLOAD = {
-            "g4k246", "bpfread_abs", "keyadd", "test_cert.der",
-            "kernelsu21v-signed.ko", "launch_probe151.sh"
-    };
     private static final String WARM = "id >/dev/null; getenforce >/dev/null; env >/dev/null; insmod 2>/dev/null; " +
             "ls /data/local/tmp/cb1 >/dev/null; grep -c . /proc/version >/dev/null; sed -n 1p /proc/version >/dev/null; " +
             "cat /proc/version >/dev/null; toybox | head -1 >/dev/null; ps -A >/dev/null; ls /system/bin >/dev/null; sync";

@@ -177,7 +177,7 @@ rootapp/            手机端 App（经 Shizuku 走完整条链）
   app/              源码（MainActivity + autoport/）+ assets（devices/、payloads/、公共二进制）
   build/build_rootapp.sh  相对路径构建脚本（keystore 自动生成到 build/，不进仓库）
   libs/             Shizuku 13.1.0 API 的 jar
-  dist/ksuadapt_rootapp.apk  最新构建（2026-12-20 13:04，4634217 B）
+  dist/ksuadapt_rootapp.apk  最新构建（2026-12-20 14:28，3118493 B）
 tools/              离线自动适配
   autotarget.py     PC：Image + kallsyms → target .h/.json
   autoport_host/AutoTargetCli.java   宿主 JVM 回归 CLI（用 App 里同一份 autoport 代码）
