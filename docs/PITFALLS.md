@@ -8,7 +8,7 @@
   `[E-0x250, E-0x148)` 抹掉。开了才稳。
 - **`G4_ARM_GATE=1` 必须开**：没有 gate 的话 victim 可能在 main 准备好之前就 stamp 了（先后手靠 gate 同步）。
 - **`G4_FAST_TRIGGER=1`**：stamp 之后主线程立刻 `sched_setscheduler`，中间别插别的。
-- **pin**：`G4_PIN=1`，victim / guard / main 各钉一个核（153 里是 5 / 6 / 0）。不钉核会被迁移，
+- **pin**：`G4_PIN=1`，victim / guard / main 各钉一个核（`launch_probe156.sh` 里是 5 / 6 / 0）。不钉核会被迁移，
   E（victim 内核栈顶）就变了，窗口写歪。
 - **`G4_RESTAMP` 判死**：在 wait 里重新 stamp 会把 `do_ip_setsockopt` 的栈 canary 打坏 →
   `stack-protector: Kernel stack is corrupted in: <addr>`（3/3 崩）。别再试。
@@ -55,7 +55,7 @@
 ## 窗口里的 guard
 
 - **guard 是 fork 出来的子进程**（`G4_FORK_GUARD`），在同一个窗口里干活：
-  `bpfread_abs` 读 `H` → `keyadd` → `insmod kernelsu21v-signed.ko`。
+  `bpfread_abs` 读 `H` → `keyadd` → `insmod kernelsu22v-signed.ko`（PEAM00；PEAT00 是 `kernelsu21v-peat00-signed.ko`）。
 - **guard 干活的顺序**：`insmod` 必须在窗口关掉之前完成（`G4_GUARD_CMD` / `G4_GUARD_CMD2` 分开）。
 - **`bpfread_abs` 需要 perf 读原语**：它用 `perf_event_open` 的采样读内存；先确认 perf 可用。
 - **`keyadd` 之前要先改 key 的 perm**（`dyn:0x90 = VAL`，`H+0x90` 是 `builtin_trusted_keys` 那枚 key 的 perm 字段）。
@@ -82,12 +82,29 @@
 - **版本号**：`KSU_VERSION` 由 `Kbuild` 算（`VERSION_BASE 30000 + commit_count + OFFSET 996`），
   拉不到 commit count 时回落到 30000——所以有时是 35192 有时是 30000，不影响功能。
 
+## 管理器 / crowning / [ksu_driver] fd（「未安装」的坑）
+
+- **管理器「未安装」不等于 kernelsu 没载**：su 可用、`/proc/modules` 有 `kernelsu`，但 SukiSU 管理器显示「未安装」时，
+  先看**管理器进程有没有 `[ksu_driver]` fd**：
+  `su -c 'ls -l /proc/$(pidof com.sukisu.nova)/fd | grep -i ksu'`（期望 `N -> anon_inode:[ksu_driver]`）。
+- **fd 是 `setuid_hook` 给的**：zygote 对 manager uid 做 setresuid 时内核才把 `[ksu_driver]` 装进那个进程。
+  管理器进程如果在 kernelsu 装载前就已经活着，`am start` 只把旧进程拉到前台、**不会重新走 setresuid** → 没 fd → 界面「未安装」。
+  实测（run149）：旧 pid 9912 无 fd，`am start`/home+`am start` 都没用（pid 不变）；**`am force-stop com.sukisu.nova` + `am start`**
+  → 新 pid 19670，dmesg `ksu fd installed: 3 for pid 19670`，`fd 3 -> anon_inode:[ksu_driver]`，界面「工作中」。
+  RootApp 的 `openManagerNow()` 已内置 `am force-stop com.sukisu.nova` 再 `am start`。
+- **管理器包名必须是 `com.sukisu.nova`**（`pm list packages | grep -i sukisu`）。
+- **crowning**：late-load 时 `track_throne` 读 `/data/system/packages.list` 找管理器，
+  `Searching manager com.sukisu.nova...` → `/data/app` 深度 2 搜 `base.apk` → `Found manager base.apk ..., is_manager: 1` →
+  `Crowning manager: uid=<uid>`。dmesg 里看到 `Crowning manager` 的 uid 应等于 `dumpsys package com.sukisu.nova | grep userId`。
+  没有 `Crowning manager`：先确认管理器已安装且包名/签名对（`is_manager: 1`），实在不行重装管理器后重新载 kernelsu。
+- **附：`is_manager: 0`** → APK 不是官方签名（换了包 / 换了签名），换回官方 SukiSU Nova。
+
 ## 测试时的小坑
 
 - **`monkey -p <pkg> ... 1` 会把「自动旋转」打开**（Monkey 收尾会注入 rotation 事件）——测完发现
   `accelerometer_rotation` 变 1 别怪系统；启动 app 用 `am start -n ...`。
 - **`adb reboot` 在 `selinux_state.initialized=0` 时是无效的**（要等 restore 或长按电源）。
 - **`/data/local/tmp/cb1` 里旧 boot 建的 `dyn_h*.txt` 删不掉**（标签变了）——换文件名；
-  `launch_probe153.sh` 用的是 `dyn_h23.txt`，`launch_probe151.sh` 用 `dyn_h21.txt`。
+  `launch_probe156.sh` 用的是 `dyn_h27.txt`，`launch_probe151_peat00.sh` 用 `dyn_h25.txt`。
 - **adb 的 TMP**：Windows 下 `TMP` 不能指到没权限的地方，否则 adb 起不来（设 `TMP=...\.tmp_ndk`）。
 - **Android 12 上 `adb install` 用 `su -c 'pm install -r ...'` 装**（3 方安装要写 `pm` 的权限）。

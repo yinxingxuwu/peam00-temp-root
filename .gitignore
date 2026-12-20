@@ -4,7 +4,14 @@
 *.class
 *.dex
 *.keystore
+*.bak
 __pycache__/
 build/out/
 exploit/auto/
 rootapp/build/out/
+
+# local auto-adapt work / host JVM build output
+tools/autoport_host/out/
+
+# boot images (never commit firmware dumps)
+*.img

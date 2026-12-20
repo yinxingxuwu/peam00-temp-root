@@ -63,7 +63,7 @@ struct 偏移（4.14.186）：
 | `rt_mutex_waiter.lock` | `0x38` |
 | `rt_mutex.waiters.rb_root.rb_leftmost` | `0x10` |
 
-## 8 轮 token（`G4_ROUNDS`，launch_probe153.sh）
+## 8 轮 token（`G4_ROUNDS`，launch_probe156.sh；g4k250 通过 G4_PROFILE=profile-peam00.json 读地址）
 
 ```
 selinux_state
@@ -88,7 +88,7 @@ abs:0xffffff800b21599e+slide=0xffffff800ad00000+slide
 
 第 5 轮后 guard 子进程（fork 出来的，同一窗口里）会用 `bpfread_abs` 读 `H`（写进 `dyn_h*.txt`），
 第 6 轮就是 `H+0x90`。窗口里还会 `keyadd auto ksucert test_cert.der` 把自签证书塞进
-`builtin_trusted_keys`，然后 `insmod kernelsu21v-signed.ko allow_shell=1`。
+`builtin_trusted_keys`，然后 `insmod kernelsu22v-signed.ko allow_shell=1`（PEAM00）。
 
 ## `G4_ROUNDS` 里 token 的语法（g4_peam00.c 解析）
 

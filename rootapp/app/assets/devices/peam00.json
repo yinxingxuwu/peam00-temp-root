@@ -1,0 +1,12 @@
+{
+  "id": "peam00",
+  "label": "PEAM00",
+  "model": "PEAM00",
+  "device": "OP4E6B",
+  "display": "PEAM00_11_F.14",
+  "fingerprint": "OPPO/PEAM00/OP4E6B:12/SP1A.210812.016/Q.14d87d9-1:user/release-keys",
+  "version": "Linux version 4.14.186+ (root@dg02-pool06-kvm54) (Android (6443078 based on r383902) clang version 11.0.1 (https://android.googlesource.com/toolchain/llvm-project b397f81060ce6d701042b782172ed13bee898b79), LLD 11.0.1 (/buildbot/tmp/tmp6_m7QH b397f81060ce6d701042b782172ed13bee898b79)) #1 SMP PREEMPT Mon Nov 27 16:01:18 CST 2023",
+  "release": "4.14.186+",
+  "verified": true,
+  "payload": "peam00"
+}
