@@ -45,12 +45,12 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
 
 ## Native 改动说明
 
-`lsprivapp/native/peam00-lsprivilege.patch` 是相对 `LSPosed/LSPrivilege` fork（本地基线 commit `bf8761c`）
-的 native 改动合集：perf KASLR slide → image 映射目标、父进程自动激活（`LSPRIVILEGE_KS`）、
-CPU 环境变量覆盖（`LSPRIVILEGE_MAIN_CPU/CONSUMER_CPU`）、旧候选策略切换
-（`LSPRIVILEGE_STRATEGY=memstart`，判断放在 `perf_leak_kernel_slide()` 中，保持 w1 热路径不变）、
-以及已移除的 early-gate 实验（最终主 binary `346a3191` 无 early-gate）。预编译后的两个 binary
-已经放在 `app/assets/`；要改 native 请用对应 LSPrivilege 4.14 构建环境应用该 patch 重编。
+完整方法源码在 `lsprivapp/native/LSPrivilege-peam00/`（清理后的工作树，基于 `LSPosed/LSPrivilege`
+commit `bf8761c`，GPL-3.0），方法链路、环境变量和构建步骤见
+[`lsprivapp/native/README.md`](native/README.md)；`lsprivapp/native/peam00-lsprivilege.patch` 是相对
+基线的 native 改动合集（perf KASLR slide → image 映射目标、父进程自动激活 `LSPRIVILEGE_KS`、
+CPU 环境变量覆盖、旧候选策略切换、已移除的 early-gate 实验）。预编译的两个 binary 已放在
+`app/assets/`；要改 native 可直接用完整源码里的 `python build.py userspace` 重编。
 
 ## 目录
 
