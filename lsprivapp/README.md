@@ -10,7 +10,7 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
 ## 当前版本
 
 - 应用名：`TideRoot`（包名仍为 `com.ksuadapt.lspriv`，升级安装不丢数据）
-- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `6ea12a20438d417d4589fda4d0a6ec63`，3,134,305 B）
+- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `d59f442aa9fd9e0e55e0ec49b5fd4840`，3,134,305 B）
 - profile：4.14.186+，`prepare_max_attempts=6`、`prepare_timeout_ms=360000`
 - 主二进制（自动策略）：`346a319180c7efe2a6fcc187c5ef8f8e`，3,088,904 B
 - 兼容二进制（旧候选策略）：`6fa1112062ebbac034847a5a353c11fa`，3,089,160 B
@@ -23,6 +23,7 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
 - **执行策略可选**：
   - 自动（推荐）：主 binary `346a3191`，KASLR image 优先，perf 失败回退 memstart 候选；
   - 旧候选 pick=5：兼容 binary `6fa11120` + `LSPRIVILEGE_STRATEGY=memstart`，跳过 perf slide。
+- **激活方式可选**：默认「标准（停/启 zygote）」；新增「软重启（ksud soft-reboot，实验）」——软重启模式下 App 写 `activate_soft.sh` wrapper 让父进程自激活执行 `ksud post-fs-data` + `ksud soft-reboot`；实测 clean boot `935e2df4`：start 03:44:52 → W1 03:45:22 → child root 03:46:48 → W5 result 03:47:21 → `auto-activate started ks=activate_soft.sh`/done rc=0 03:47:53 → LSPosed bridge 03:48:23 → App 探针 DONE 03:54:23；**boot_id 不变、uptime 连续、K=1、Enforcing、lspd 14367、SystemUI/zygote 正常**，一次成功（软重启 1/1）。
 - **自动 CPU**：读取 `/proc/self/status` 的 `Cpus_allowed_list`，优先取编号最大的两个核
   （PEAM00 = 6/7 大核）；也可在界面手动选 0/1、0/2、0/3、1/2、2/3、4/5、4/6、6/7。
 - **自动适配/兼容检查**：动态读取设备/SoC/内核；按内核 release 前缀匹配 `profile.bin`
@@ -84,8 +85,8 @@ dist/tideroot_1.0.apk       已签名成品 APK
 - 仅验证 **OPPO Reno4 SE 5G / PEAM00 / ColorOS 12 / 4.14.186+**。其他内核/机型需要对应 release 的
   profile、符号 offset、结构布局、route 几何、静态地址与匹配的 `kernelsu` 模块/ksud，
   不是只靠 CPU 或 profile 匹配就能移植。
-- **单发不是 100%**：截至 2026-12-29 的小样本（主 binary 346a3191，7 发）全链有效成功 4/7 ≈ 57%；
-  其中 auto 6/7 为 2/4，W1 在 6/7 下 3/4、W1 之后 4/5。W1 多播 route 偶发在
+- **单发不是 100%**：截至 2026-12-29 的小样本（主 binary 346a3191，8 发）全链有效成功 5/8 ≈ 62.5%；
+  其中 auto 6/7 为 3/5，W1 在 6/7 下 4/5、W1 之后 5/6。W1 多播 route 偶发在（8 发中 2 次）
   `re-stamping with setsockopt#2` 后重启；W4 heap spray 阶段也存在窗口期设备掉线。
   profile 6/360 下理论双页门约 92.6%，但不覆盖 W1 route 与窗口死亡。
 - 失败后自动重启续跑需要每次解锁一次 + 手动启动 Shizuku。
