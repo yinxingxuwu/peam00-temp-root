@@ -1,0 +1,97 @@
+# TideRoot（lsprivapp）
+
+OPPO Reno4 SE 5G（PEAM00，ColorOS 12 / Android 12，内核 4.14.186+）的临时 root +
+SukiSU-Nova（LKM）+ LSPosed 2.2.0 自动激活 App。
+
+这是 TideRoot 的 Android 客户端源码与预编译资产。它通过 Shizuku 以 shell 身份启动
+`lsprivilege`（PEAM00 4.14 移植版），走完 W1 SELinux → W2 cred → W5 key perm /
+KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启后 root 失效，需要重跑。**
+
+## 当前版本
+
+- 应用名：`TideRoot`（包名仍为 `com.ksuadapt.lspriv`，升级安装不丢数据）
+- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `6ea12a20438d417d4589fda4d0a6ec63`，3,134,305 B）
+- profile：4.14.186+，`prepare_max_attempts=6`、`prepare_timeout_ms=360000`
+- 主二进制（自动策略）：`346a319180c7efe2a6fcc187c5ef8f8e`，3,088,904 B
+- 兼容二进制（旧候选策略）：`6fa1112062ebbac034847a5a353c11fa`，3,089,160 B
+- profile.bin：`7dc08d8600dac030c95a3b3c8d959e3c`，1,927 B
+
+## 功能
+
+- **KASLR image 目标**：perf 采样内核 IP 推 KASLR slide，W1/W2b/W4/W5 的静态符号走 image 映射地址，
+  不再只靠 memstart 候选抽奖。
+- **执行策略可选**：
+  - 自动（推荐）：主 binary `346a3191`，KASLR image 优先，perf 失败回退 memstart 候选；
+  - 旧候选 pick=5：兼容 binary `6fa11120` + `LSPRIVILEGE_STRATEGY=memstart`，跳过 perf slide。
+- **自动 CPU**：读取 `/proc/self/status` 的 `Cpus_allowed_list`，优先取编号最大的两个核
+  （PEAM00 = 6/7 大核）；也可在界面手动选 0/1、0/2、0/3、1/2、2/3、4/5、4/6、6/7。
+- **自动适配/兼容检查**：动态读取设备/SoC/内核；按内核 release 前缀匹配 `profile.bin`
+  （当前内置 4.14.186 前缀）；不匹配时状态卡显示“未适配”并阻止启动。
+- **不重启尝试**：成功后不整机重启（只停/启 zygote 和 system_server 以加载 LSPosed，boot_id 不变）；
+  失败且 runlog 没有任何内核写/W2 标记时，同 boot 直接下一发；已经发生 W1/W2/W5/W4 的失败仍会重启
+  （同 boot 重跑会累积 parked root child 并瞬态改动 `init_cred`，不安全）。
+- **父进程 OOM 保护**：lspriv 后台启动，`$!` 写入 `/data/local/tmp/lspriv/.watch.pid`；
+  rooted child 在 W5 读取后把 lspriv 父进程的 `oom_score_adj` 设为 -1000，试图避免 W4 大内存
+  阶段被 LMK 杀。（watcher 脚本仍保留，但早期会被 LMK 杀，父进程自激活才是主路径。）
+- **自动激活**：W5 complete 后 exploit 父进程自己 fork/exec `TideRoot` 传入的 `LSPRIVILEGE_KS`
+  （SukiSU 的 `liblaapkjdiji.so debug su`），跑 stop zygote → ksud post-fs-data → start zygote
+  → ksud services → ksud boot-completed；不依赖 App/watcher 存活。
+- **重启续跑**：`BootReceiver` / `RetryService` 在 `retryActive` 时拉起服务，用
+  `/proc/sys/kernel/random/boot_id` 判断是否真重启（BOOT_COUNT 只作 fallback）；
+  设备重启后 Shizuku 不会自启，App 停在 `WAIT_SHIZUKU`，需要解锁一次并手动启动 Shizuku，
+  binder 重连后自动继续下一发。
+- UI：根管理器真实检测（SukiSU-Nova 已加载/未加载/未连接 Shizuku）并可打开 SukiSU 管理器；
+  CPU 选择、执行策略、运行详情（boot/配置/日志/复制日志/停止重试）、自动重试开关。
+
+## Native 改动说明
+
+`lsprivapp/native/peam00-lsprivilege.patch` 是相对 `LSPosed/LSPrivilege` fork（本地基线 commit `bf8761c`）
+的 native 改动合集：perf KASLR slide → image 映射目标、父进程自动激活（`LSPRIVILEGE_KS`）、
+CPU 环境变量覆盖（`LSPRIVILEGE_MAIN_CPU/CONSUMER_CPU`）、旧候选策略切换
+（`LSPRIVILEGE_STRATEGY=memstart`，判断放在 `perf_leak_kernel_slide()` 中，保持 w1 热路径不变）、
+以及已移除的 early-gate 实验（最终主 binary `346a3191` 无 early-gate）。预编译后的两个 binary
+已经放在 `app/assets/`；要改 native 请用对应 LSPrivilege 4.14 构建环境应用该 patch 重编。
+
+## 目录
+
+```
+app/                        Android 源码与资产
+  src/main/java/...         MainActivity / RetryService / Tune / Prefs / Deployer / ...
+  assets/lsprivilege        主二进制 346a3191…（自动策略）
+  assets/lsprivilege_legacy 兼容二进制 6fa11120…（旧候选策略）
+  assets/profile.bin        4.14.186+ profile（6 次 / 360s）
+  assets/bpfread_abs、keyadd、test_cert.der、kernelsu22v-signed.ko
+build/build_lsprivapp.sh    使用 Android SDK build-tools 的编译脚本
+libs/                       Shizuku API jar
+dist/tideroot_1.0.apk       已签名成品 APK
+```
+
+## 构建
+
+需要 Android SDK（build-tools 含 d8/aapt2/apksigner）与 JDK。`build/build_lsprivapp.sh` 顶部
+有 `ANDROID_SDK`、`BUILD_TOOLS`、`PLATFORM` 路径，按本机环境改；构建产物在 `build/out/`。
+
+## 使用
+
+1. 安装 `dist/tideroot_1.0.apk`，解锁一次屏幕并启动 Shizuku（无线调试 / 配对，授予 TideRoot 权限）。
+2. 打开 TideRoot，确认状态卡“受支持”（内核匹配 4.14.186+）。
+3. 点“执行”。窗口期间不要再调用 Shizuku shell / adb shell（App 日志会显示“W1→W4 完成前不调用 Shizuku shell”），
+   保持屏幕常亮、App 可被 LMK 杀（激活由父进程自完成）。
+4. 成功后界面显示“已激活 KernelSU + LSPosed”；设备不重启，boot_id 不变。
+
+## 已知限制与成功率
+
+- 仅验证 **OPPO Reno4 SE 5G / PEAM00 / ColorOS 12 / 4.14.186+**。其他内核/机型需要对应 release 的
+  profile、符号 offset、结构布局、route 几何、静态地址与匹配的 `kernelsu` 模块/ksud，
+  不是只靠 CPU 或 profile 匹配就能移植。
+- **单发不是 100%**：截至 2026-12-29 的小样本（主 binary 346a3191，7 发）全链有效成功 4/7 ≈ 57%；
+  其中 auto 6/7 为 2/4，W1 在 6/7 下 3/4、W1 之后 4/5。W1 多播 route 偶发在
+  `re-stamping with setsockopt#2` 后重启；W4 heap spray 阶段也存在窗口期设备掉线。
+  profile 6/360 下理论双页门约 92.6%，但不覆盖 W1 route 与窗口死亡。
+- 失败后自动重启续跑需要每次解锁一次 + 手动启动 Shizuku。
+- 不是解锁 BL / 刷机 / 持久 root；不改系统分区，重启后 root 失效需要重跑。
+
+## 安全 / 授权提示
+
+本项目仅用于本人设备的内核研究与临时调试用途。设备解锁与 root 会降低系统安全性；
+刷写或运行前请确认你有设备的所有权与操作授权。许可证见仓库根目录 `LICENSE`。

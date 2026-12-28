@@ -1,5 +1,10 @@
 # PEAM00 临时 root（4.14.186 / ColorOS 12）
 
+> **新客户端 TideRoot**：`lsprivapp/` 是 2026-12 的自动重试 + 自动激活 App（KASLR image 目标、
+> 双 binary/策略切换、自动 CPU 优先 6/7 大核、动态设备/内核适配、boot_id 续跑）。
+> 源码与成品 APK 见 [`lsprivapp/README.md`](lsprivapp/README.md) 和
+> `lsprivapp/dist/tideroot_1.0.apk`。旧的 `rootapp/`、`exploit/`、`suki/` 保留为历史/底层参考。
+
 在 **OPPO Reno4 SE 5G（PEAM00）** 上，不解锁 BL、不刷机、不改系统分区，靠一条内核窗口写链拿到临时 root，
 并把 **SukiSU-Nova**（KernelSU 的 fork）以内核模块（LKM）载入。
 同一套代码也带上了 **PEAT00** 的静态适配 payload，以及新机型的离线「自动适配」工具（`tools/` + App 内入口，见

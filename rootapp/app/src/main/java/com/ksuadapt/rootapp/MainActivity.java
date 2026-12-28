@@ -1157,23 +1157,30 @@ public class MainActivity extends Activity {
             final Uri uri = data.getData();
             new Thread(() -> {
                 try {
-                    InputStream is = getContentResolver().openInputStream(uri);
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[1 << 16]; int n;
-                    while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-                    is.close();
-                    byte[] raw = bos.toByteArray();
-                    log("autoport: 读入 " + raw.length + " 字节，解析中…");
-                    runAutoTarget(raw);
+                    long size = -1;
+                    try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+                        if (pfd != null) size = pfd.getStatSize();
+                    } catch (Throwable ignored) {}
+                    log("autoport: 文件 " + (size >= 0 ? size : "?") + " 字节，流式读取中…");
+                    byte[] img = BootImg.extractKernel(() -> {
+                        InputStream s = getContentResolver().openInputStream(uri);
+                        if (s == null) throw new java.io.IOException("无法打开输入流");
+                        return s;
+                    }, size);
+                    runAutoTarget(img);
+                } catch (OutOfMemoryError oom) {
+                    log("autoport ERR: 镜像太大，内存不足");
+                    h.post(() -> new AlertDialog.Builder(this)
+                            .setTitle("自动适配失败").setMessage("镜像太大，内存不足")
+                            .setPositiveButton("关闭", null).show());
                 } catch (Throwable t) { log("autoport ERR: " + t); }
             }).start();
         }
     }
 
-    private void runAutoTarget(byte[] raw) {
+    private void runAutoTarget(byte[] img) {
         try {
             long t0 = System.currentTimeMillis();
-            byte[] img = BootImg.extractKernel(raw);
             log("autoport: 内核镜像 " + img.length + " 字节，解析 kallsyms…");
             Kallsyms ks = Kallsyms.parse(img);
             String release = ks.versionNumber;
@@ -1239,6 +1246,11 @@ public class MainActivity extends Activity {
                                 .setPositiveButton("关闭", null).show())
                         .setNegativeButton("关闭", null).show();
             });
+        } catch (OutOfMemoryError oom) {
+            log("autoport ERR: 镜像太大，内存不足");
+            h.post(() -> new AlertDialog.Builder(this)
+                    .setTitle("自动适配失败").setMessage("镜像太大，内存不足")
+                    .setPositiveButton("关闭", null).show());
         } catch (Throwable t) {
             final String err = String.valueOf(t);
             log("autoport ERR: " + err);
