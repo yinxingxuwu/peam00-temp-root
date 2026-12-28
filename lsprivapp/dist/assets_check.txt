@@ -1,7 +1,7 @@
 APK: build/out/tideroot_1.0.apk (byte-identical copy of lsprivapp_1.0.apk)
-size: 3134305
-md5: d59f442aa9fd9e0e55e0ec49b5fd4840
-sha256: 0b19d7e8718c4a86c0575a157f7d1d6b6c11617dbb26a23ee5f29510a5720e68
+size: 3138401
+md5: b50b68773a8d41edc7eea0cdfcb28d37
+sha256: 997a5f6fb4108513f56f14489f9d85bd96982df698c95ae859f6fdc32b228db0
 lsprivapp_1.0.apk identical: True
 OK   assets/lsprivilege size=3088904 md5=346a319180c7efe2a6fcc187c5ef8f8e
 OK   assets/lsprivilege_legacy size=3089160 md5=6fa1112062ebbac034847a5a353c11fa
@@ -12,10 +12,4 @@ OK   assets/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
 OK   assets/kernelsu22v-signed.ko size=5129069 md5=64d04ebdf2fdad7783acbc01a271ff83
 ALL_ASSETS_OK
 entries: 13
-dex strings: 28/28 missing=[]
-wrapper script literal found in dex: True
-#!/system/bin/sh
-KS='/data/app/~~TmCIAFfiAdBrDmsExN8a0A==/com.sukisu.nova-nXGlswg43-MrSuYEh73uww==/lib/arm64/liblaapkjdiji.so'
-cat >/dev/null
-printf '%s\n' '/data/adb/ksud post-fs-data' '/data/adb/ksud soft-reboot' 'echo ACT_DONE' | "$KS" debug su
-
+dex strings: 47/47 missing=[]

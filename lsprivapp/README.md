@@ -10,7 +10,7 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
 ## 当前版本
 
 - 应用名：`TideRoot`（包名仍为 `com.ksuadapt.lspriv`，升级安装不丢数据）
-- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `d59f442aa9fd9e0e55e0ec49b5fd4840`，3,134,305 B）
+- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `b50b68773a8d41edc7eea0cdfcb28d37`，3,138,401 B）
 - profile：4.14.186+，`prepare_max_attempts=6`、`prepare_timeout_ms=360000`
 - 主二进制（自动策略）：`346a319180c7efe2a6fcc187c5ef8f8e`，3,088,904 B
 - 兼容二进制（旧候选策略）：`6fa1112062ebbac034847a5a353c11fa`，3,089,160 B
@@ -24,6 +24,8 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
   - 自动（推荐）：主 binary `346a3191`，KASLR image 优先，perf 失败回退 memstart 候选；
   - 旧候选 pick=5：兼容 binary `6fa11120` + `LSPRIVILEGE_STRATEGY=memstart`，跳过 perf slide。
 - **激活方式可选**：默认「标准（停/启 zygote）」；新增「软重启（ksud soft-reboot，实验）」——软重启模式下 App 写 `activate_soft.sh` wrapper 让父进程自激活执行 `ksud post-fs-data` + `ksud soft-reboot`；实测 clean boot `935e2df4`：start 03:44:52 → W1 03:45:22 → child root 03:46:48 → W5 result 03:47:21 → `auto-activate started ks=activate_soft.sh`/done rc=0 03:47:53 → LSPosed bridge 03:48:23 → App 探针 DONE 03:54:23；**boot_id 不变、uptime 连续、K=1、Enforcing、lspd 14367、SystemUI/zygote 正常**，一次成功（软重启 1/1）。
+- **本地 ACT_DONE 确认（不依赖 Shizuku）**：当 runlog 成功判据满足、`/data/local/tmp/lspriv/.auto_activate.log` 含独立行 `ACT_DONE` 且本地 `boot_id` 与 attempt 的 `bootIdBefore` 相同，App 直接 `success(DONE)`（日志「本地 ACT_DONE 确认」），不再卡在 `WAIT_SHIZUKU`；Shizuku 连上后再用探针复核。软重启/标准激活都适用。
+- **通用根管理器检测**：支持 SukiSU-Nova（`com.sukisu.nova`）、KernelSU（`me.weishu.kernelsu`）、KernelSU Next（`com.rifsxd.ksunext`）、Magisk（`com.topjohnwu.magisk`）、APatch（`me.bmax.apatch`）、Kitsune Mask（`io.github.huskydg.magisk`）；`<queries>` 已补包可见性。检测分 `kernelsu` 模块 / `magiskd|magisk64` / `apd|kpatch`；行副标题动态显示已加载/未加载/未连接 Shizuku；点击打开已加载或已安装的管理器，多个时弹列表选择。本 App 仍只激活 SukiSU-Nova（`Tune.KS_PATH` 不变）。
 - **自动 CPU**：读取 `/proc/self/status` 的 `Cpus_allowed_list`，优先取编号最大的两个核
   （PEAM00 = 6/7 大核）；也可在界面手动选 0/1、0/2、0/3、1/2、2/3、4/5、4/6、6/7。
 - **自动适配/兼容检查**：动态读取设备/SoC/内核；按内核 release 前缀匹配 `profile.bin`
@@ -79,6 +81,10 @@ dist/tideroot_1.0.apk       已签名成品 APK
 3. 点“执行”。窗口期间不要再调用 Shizuku shell / adb shell（App 日志会显示“W1→W4 完成前不调用 Shizuku shell”），
    保持屏幕常亮、App 可被 LMK 杀（激活由父进程自完成）。
 4. 成功后界面显示“已激活 KernelSU + LSPosed”；设备不重启，boot_id 不变。
+
+## “不黑屏”方向（旧 g4 短窗口快速方案）
+当前 LSPrivilege 链的 allow-all 窗口有 W2/W5/W4 三次 Kernelsnitch 泄漏，约 3–5 分钟，zygote/system_server 会在此期间崩溃导致黑屏；W4 写回只能让系统恢复，不能阻止窗口期黑屏。允许 all 期间 Shizuku shell 无权 `ctl.stop zygote`，提前冻结也做不到。
+旧 g4 链（5~8 轮写 token）把 cred/SELinux 写回/insmod 压在同一个短窗口（秒级~约 60 秒），所以**基本不黑屏**但成功率低、易崩重启（旧版记录 verify250 12 发 1 成 11 崩）。`dist/ksuadapt_rootapp_g4_fast.apk` 是旧快速方案 APK（同一 Release v2.0 附件）；TideRoot 暂未把 g4 短链集成进同一 UI，作为**独立快速方案**提供。下一步若做“不黑 + 高成功率”，需要把 g4k250 + launch_probe156 的短窗口链移植成 TideRoot 的第二执行方案（或做混合短窗口写链）。
 
 ## 已知限制与成功率
 
