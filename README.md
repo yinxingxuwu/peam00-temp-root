@@ -7,7 +7,7 @@
 
 在 **OPPO Reno4 SE 5G（PEAM00）** 上，不解锁 BL、不刷机、不改系统分区，靠一条内核窗口写链拿到临时 root，
 并把 **SukiSU-Nova**（KernelSU 的 fork）以内核模块（LKM）载入。
-同一套代码也带上了 **PEAT00** 的静态适配 payload，以及新机型的离线「自动适配」工具（`tools/` + App 内入口，见
+同一套代码也带上了 **PEAT00** 的适配 payload（已由社区真机实测），以及新机型的离线「自动适配」工具（`tools/` + App 内入口，见
 [`docs/AUTOPORT.md`](docs/AUTOPORT.md)）。
 
 | | |
@@ -54,7 +54,7 @@
 | 机型 | 内核 | 状态 |
 |---|---|---|
 | PEAM00（OPPO Reno4 SE 5G） | 4.14.186+ | 实测通过（payload 见下） |
-| PEAT00 | 4.14.186+ | 静态验证（payload 备选，未上机） |
+| PEAT00 | 4.14.186+ | 实测通过（wlt743 真机，PEAT00_11_F.22；payload 见下） |
 | OPPO A53（PECT30） | 4.14.186+ | autoport 推出 32/0（上机 App 与宿主 JVM 逐键一致） |
 | OPPO A72（PDYT20） | 4.14.186+ | autoport 推出 32/0（同上；布局与 PEAT00 一致） |
 | OPPO A9（PCAT10） | 4.14.186+ | autoport 21/11（没开 KALLSYMS_ALL，数据符号缺 → 11 项未知） |
@@ -65,7 +65,7 @@
 - **PEAM00 实测 payload**（`exploit/payload/peam00/`）：`g4k250` + `kernelsu22v-signed.ko` + `launch_probe156.sh` + `profile-peam00.json`。
 - **PEAT00 备选 payload**（`exploit/payload/peat00/`）：`g4k249_peat00` + `kernelsu21v-peat00-signed.ko` + `launch_probe151_peat00.sh` + `profile-peat00.json`。
   8 个 compat_414 地址 = PEAM00 的 +0x1000（`sys_call_table` 0x9cfd000、`mntns_ops` 0x9d15e80、`proc_*_ops` 0x9d17130/0x9d17220/0x9d17310），
-  其余数据符号/偏移不变；**静态验证，未上机**。
+  其余数据符号/偏移不变；**已由 PEAT00 真机实测通过（临时 root uid=0、context u:r:oplus_shell:s0，SukiSU-Nova 可加载模块；重启后失效）**。
 - **自动适配**：`tools/autotarget.py`（PC，Image+kallsyms → target JSON/.h）；App 里「**自选 boot.img 自动适配**」
   （纯手机构建，自带 `BootImg/Kallsyms/A64/AutoTarget` 的 Java 移植，选一个 boot.img 即可出 JSON）；
   宿主 JVM 回归用 `tools/autoport_host/AutoTargetCli.java`。用法、32 个字段与限制见 [`docs/AUTOPORT.md`](docs/AUTOPORT.md)。
@@ -103,7 +103,7 @@ adb shell 'su -c id'
 ```
 
 PEAT00 的启动脚本是 `launch_probe151_peat00.sh`，输出是 `probe151p.out`（版本差异见目录里两个脚本）。
-PEAT00 只做过静态验证，没有真机跑过，别当成实测。
+PEAT00 已由社区真机（PEAT00_11_F.22，4.14.186+）实测通过（payload g4k249_peat00 + launch_probe151_peat00.sh）；重启后临时 root 失效。
 
 不想手动盯？跑状态机（PEAM00；崩了会等设备回来换 boot 重跑，最多 N 次）：
 
@@ -132,8 +132,8 @@ PEAT00 只做过静态验证，没有真机跑过，别当成实测。
 - **状态卡**（首页顶部）：Root 状态（已 Root（kernelsu 已载）/ 未 Root）、机型（`PEAM00 · 已实测` 或 `未适配 …`）、内核（`4.14.186+`）、
   通道状态（Shizuku 未运行 / 运行中·未授权 / 运行中·已授权 / 已连接，点它看怎么启动 Shizuku）。
 - **机型探测**：按 `uname -r`、`ro.product.model/device`、`ro.build.fingerprint`、`/proc/version`（内核 build 时间串）
-  对 `rootapp/app/assets/devices/*.json` 打分匹配（version 全文=100，fingerprint=90，release+model/device=60）；
-  匹配到显示「已适配：PEAM00」（`verified:false` 的 PEAT00 带「未实测」），点开「机型探测」对话框可复制/导出（`files/device_profile.txt`）。
+  对 `rootapp/app/assets/devices/*.json` 打分匹配（version 全文=100，fingerprint=90，release+model=70，release+device=60）；
+  匹配到显示「已适配：PEAM00」（PEAT00 现已实测 verified:true，显示「已实测」），点开「机型探测」对话框可复制/导出（`files/device_profile.txt`）。
   未知机型显示「未适配：<model> · <uname>」。
 - **自选 boot.img 自动适配 ›**：选一个 boot.img → Java 版 autoport 出 target JSON（`files/autoport/target-autogen.{json,h}`），
   仅支持 4.14 内核（详见 [`docs/AUTOPORT.md`](docs/AUTOPORT.md)）。

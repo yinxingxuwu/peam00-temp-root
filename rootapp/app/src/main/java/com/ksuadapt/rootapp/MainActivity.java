@@ -579,7 +579,8 @@ public class MainActivity extends Activity {
                 int score = 0;
                 if (!pver.isEmpty() && ver.equals(pver)) score = 100;
                 else if (!pf.isEmpty() && fp.equals(pf)) score = 90;
-                else if (!prel.isEmpty() && prel.equals(osv) && ((!pmodel.isEmpty() && pmodel.equals(model)) || (!pdev.isEmpty() && pdev.equals(dev)))) score = 60;
+                else if (!prel.isEmpty() && prel.equals(osv) && !pmodel.isEmpty() && pmodel.equals(model)) score = 70;
+                else if (!prel.isEmpty() && prel.equals(osv) && !pdev.isEmpty() && pdev.equals(dev)) score = 60;
                 if (score > bestScore) { bestScore = score; bestLabel = plabel; bestId = jstr(js, "id"); bestVerified = jbool(js, "verified"); }
             }
         } catch (Throwable ignored) {}
