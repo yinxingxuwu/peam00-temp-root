@@ -10,7 +10,7 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
 ## 当前版本
 
 - 应用名：`TideRoot`（包名仍为 `com.ksuadapt.lspriv`，升级安装不丢数据）
-- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `e138aae46a5c7d2da150ff90becb9853`，4,670,791 B）
+- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `0ba91ed460e3dadaf66ee596c455ed72`，4,896,273 B）
 - profile：4.14.186+，`prepare_max_attempts=6`、`prepare_timeout_ms=360000`
 - 主二进制（自动策略）：`346a319180c7efe2a6fcc187c5ef8f8e`，3,088,904 B
 - 兼容二进制（旧候选策略）：`6fa1112062ebbac034847a5a353c11fa`，3,089,160 B
@@ -24,7 +24,10 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
   - 自动（推荐）：主 binary `346a3191`，KASLR image 优先，perf 失败回退 memstart 候选；
   - 旧候选 pick=5：兼容 binary `6fa11120` + `LSPRIVILEGE_STRATEGY=memstart`，跳过 perf slide。
 - **激活方式可选**：默认「标准（停/启 zygote）」；新增「软重启（ksud soft-reboot）」——软重启模式下 App 写 `activate_soft.sh` wrapper 让父进程自激活执行 `ksud post-fs-data` + `ksud soft-reboot`；实测 clean boot `935e2df4`：start 03:44:52 → W1 03:45:22 → child root 03:46:48 → W5 result 03:47:21 → `auto-activate started ks=activate_soft.sh`/done rc=0 03:47:53 → LSPosed bridge 03:48:23 → App 探针 DONE 03:54:23；**boot_id 不变、uptime 连续、K=1、Enforcing、lspd 14367、SystemUI/zygote 正常**，一次成功（软重启 1/1）。
-- **执行策略三项**：`自动（KASLR image 优先，旧候选兜底）`、`旧候选 pick=5 兼容`、`旧 g4 快速（短窗口，基本不黑，成功率低）`。旧 g4 资产（g4k250、launch_probe156.sh、profile-peam00.json、bpfread_abs、keyadd、test_cert.der、kernelsu22v-signed.ko）已内置在 APK `app/assets/g4/`，部署到 `/data/local/tmp/cb1`，`sh launch_probe156.sh` 后轮询 `probe156.out` 的 `all done`；不再需要单独的旧 rootapp APK（Release v2.2 起只有 TideRoot 一个文件）。
+- **执行策略四项**：`自动（KASLR image 优先，旧候选兜底）`、`旧候选 pick=5 兼容`、`旧 g4 快速（短窗口，基本不黑，成功率低）`、`不黑屏（permissive 策略）`。
+  - 旧 g4：资产内置 `app/assets/g4/`，部署到 `/data/local/tmp/cb1`，`sh launch_probe156.sh` 后轮询 `probe156.out` 的 `all done`；不再需要单独的旧 rootapp APK（v2.2 起只有 TideRoot 一个文件）。
+  - **不黑屏（permissive 策略）**：内置 `policy_perm`（919,431B md5 942fca27…，全 typepermissive）、`libselfattr.so`（7896B md5 66af6887…，LD_PRELOAD hook usleep/nanosleep，读 `LSPRIVILEGE_PERM_ID` 并在 `.policy_loaded_<id>=1` 后由父进程主线程自写 `/proc/self/attr/current=u:r:shell:s0` 重映射 SID）、`bpfread_wrapper.sh`（W5 B 阶段 root 下先 `load_policy policy_perm` 写 marker 再 exec 原 `bpfread_abs.bin` 保留参数）。每次 attempt 生成唯一 `LSPRIVILEGE_PERM_ID`（`a<attempt>_<boot6>_<epoch>_<rnd>`），旧 marker 不再误触发；部署时 bpfread_abs=wrapper、bpfread_abs.bin=原二进制、libselfattr.so/policy_perm 一并落地；`Tune.runCommand` env 加 `LD_PRELOAD=...` 与 `LSPRIVILEGE_PERM_ID=...`，仍用主 binary 346a3191；成功判据 `W5 complete/W4 result=1` 不要求 rc=0。
+  - **限制（实测）**：permissive 链在驱动（pol9）和 App（attempt 3，run_3.log T+294.7s）都整链成功（install_ok=1 / modules_has_kernelsu=1 / W4 result=1 attr_restored=1 / W5 complete），但 policy 加载只能在 W2 拿到 root、W3 之后的 W5 B 阶段进行，W1→B 约 110 秒仍是 initialized=0 的 allow-all 窗口；实测 App 进程在该窗口内被杀（无成功事件，约 3 分钟后设备重启）。因此它目前只能把黑屏从 3–5 分钟缩短到约 2 分钟，**不是完全不黑**；真正短窗口/少黑仍优先用旧 g4 快速策略。
 - **激活方式**（独立一行，可和执行策略自由组合）：`标准（停/启 zygote，推荐）`、`软重启（ksud soft-reboot）`、`不执行任何操作（只跑 exploit，不激活）`。不执行任何操作模式不启动 watcher、不传 `LSPRIVILEGE_KS`（native 输出 `[auto-activate] skipped (no LSPRIVILEGE_KS)`）、不调 zygote，适合还没装 LSPosed 的用户；成功后状态为 `NO_ACTIVATE`「已加载 KernelSU / 未执行激活操作（LSPosed 未加载）」，不会误报已激活。
 - **防黑屏开关（默认开）**：开始 exploit 前通过 Shizuku 保存并设置 `screen_off_timeout=1800000`、`stay_on_while_plugged_in=7`、`lockscreen.disabled=1`，结束后/下次连接时恢复原值。只能减少息屏/锁屏，不阻止 allow-all 窗口内 zygote/SystemUI 崩溃导致的黑屏；真正短窗口不黑屏方向见 Release 里的旧 g4 快速方案。
 - **本地 ACT_DONE 确认（不依赖 Shizuku）**：当 runlog 成功判据满足、`/data/local/tmp/lspriv/.auto_activate.log` 含独立行 `ACT_DONE` 且本地 `boot_id` 与 attempt 的 `bootIdBefore` 相同，App 直接 `success(DONE)`（日志「本地 ACT_DONE 确认」），不再卡在 `WAIT_SHIZUKU`；Shizuku 连上后再用探针复核。软重启/标准激活都适用。

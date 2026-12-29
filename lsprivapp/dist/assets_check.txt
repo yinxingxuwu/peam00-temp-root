@@ -1,7 +1,7 @@
 APK: build/out/tideroot_1.0.apk (byte-identical copy of lsprivapp_1.0.apk)
 size: 4896273
-md5: 09c964b406f21769d31fb3e64f799b88
-sha256: df8a1c9b9bcd5f178328d6498bdf92ddd30f893aa51131ceea9cb1026d4dc318
+md5: 0ba91ed460e3dadaf66ee596c455ed72
+sha256: 3b570af1cd5844afb66d9a743f0d13c4030a5df4fb6b983c485e149b570fcd56
 lsprivapp_1.0.apk identical: True
 == lspriv assets (7) ==
 OK   lspriv assets/lsprivilege size=3088904 md5=346a319180c7efe2a6fcc187c5ef8f8e
@@ -21,8 +21,8 @@ OK   g4 assets/g4/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
 OK   g4 assets/g4/kernelsu22v-signed.ko size=5129069 md5=64d04ebdf2fdad7783acbc01a271ff83
 == permissive extra assets (3) ==
 OK   perm assets/policy_perm size=919431 md5=942fca27b6e4351256f999bc1a4a2139
-OK   perm assets/libselfattr.so size=7488 md5=7ec05fef2d3e049de5c40f8477ae070a
-OK   perm assets/bpfread_wrapper.sh size=585 md5=c74511d0bcb1d5f676b76e1eb201b5c7
+OK   perm assets/libselfattr.so size=7896 md5=66af688711ea057fd955a42b6c96bd99
+OK   perm assets/bpfread_wrapper.sh size=600 md5=72e262a15cbe6d0d3d73faf3ef9c9e9b
 ALL_ASSETS_OK
 entries: 23 | assets: 17 | g4: 7
-dex strings: 40/40 missing=[]
+dex strings: 31/32 missing=['Ã¿´Î attempt Î¨Ò» marker ID']
