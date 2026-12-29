@@ -358,6 +358,41 @@ public final class AutoTarget {
         if (btkCands.size() == 1) btk = btkCands.get(0);
         put(r, "builtin_trusted_keys", btk);
 
+        // ---- g4 零区 VAL 地址（G4_ROUNDS 用；静态推导，失败/无候选 → null 进 unknown 不猜）----
+        Long g4ValSel = null, g4ValCapAlign = null, g4ValCap = null;
+        {
+            // g4_val_sel：扫描 Image 连续零区（run>=0x40）；对每个零区取其中首个 1MB 对齐 VA v（v+0x20<=hi、((v>>16)&0x1f)!=0）。
+            // 多个有效候选取 VA 最高（与实测 PEAM00/A72=0xad00000、A53=0x9d00000 一致，并避开 .data.rel.ro 的 0x9700000 大零区；也保证 PEAM00 G4_ROUNDS 与现用脚本一致）；并列取 run 更长。
+            long bestLen = -1;
+            int n = d.length;
+            int i = 0;
+            while (i < n) {
+                if (d[i] != 0) { i++; continue; }
+                int j = i;
+                while (j < n && d[j] == 0) j++;
+                long len = (long) j - i;
+                if (len >= 0x40L) {
+                    long lo = base + i, hi = base + j;
+                    long v = (lo + 0xFFFFFL) & ~0xFFFFFL; // 首个 1MB 对齐 VA
+                    if (v + 0x20L <= hi && (((v >> 16) & 0x1FL) != 0)) {
+                        if (g4ValSel == null || Long.compareUnsigned(v, g4ValSel) > 0 || (v == g4ValSel && len > bestLen)) { bestLen = len; g4ValSel = v; }
+                    }
+                }
+                i = j;
+            }
+        }
+        {
+            // g4_val_cap_align：v = alignUp(base + d.length, 0x100000)；while ((v & 0x200000)==0) v += 0x100000（确保 bit21 已置位）；
+            // g4_val_cap = g4_val_cap_align - 2
+            long v = (base + (long) d.length + 0xFFFFFL) & ~0xFFFFFL;
+            int guard = 0;
+            while ((v & 0x200000L) == 0 && guard < 64) { v += 0x100000L; guard++; }
+            if ((v & 0x200000L) != 0) { g4ValCapAlign = v; g4ValCap = v - 2L; }
+        }
+        put(r, "g4_val_sel", g4ValSel);
+        put(r, "g4_val_cap_align", g4ValCapAlign);
+        put(r, "g4_val_cap", g4ValCap);
+
         // ---- text symbols (offsets from image base) ----
         String[][] textSyms = {
                 {"do_ip_setsockopt", "do_ip_setsockopt"},

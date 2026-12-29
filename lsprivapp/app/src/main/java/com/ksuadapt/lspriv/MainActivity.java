@@ -1099,7 +1099,7 @@ public class MainActivity extends Activity {
             final String json = com.ksuadapt.lspriv.autoport.AutoTarget.toJson(r);
             final String hdr = com.ksuadapt.lspriv.autoport.AutoTarget.toHeader(r, release);
             long ms = System.currentTimeMillis() - t0;
-            EventLog.append(this, "[autoport] release=" + release + " syms=" + ks.numSyms + " derived=" + r.derived.size() + "/34 unknown=" + r.unknown.size() + " image_base=" + autoportHex(r.derived.get("image_base")) + " stext=" + autoportHex(r.derived.get("stext")) + " 用时 " + ms + "ms；" + deviceRecognitionText()
+            EventLog.append(this, "[autoport] release=" + release + " syms=" + ks.numSyms + " derived=" + r.derived.size() + "/37 unknown=" + r.unknown.size() + " image_base=" + autoportHex(r.derived.get("image_base")) + " stext=" + autoportHex(r.derived.get("stext")) + " g4_val_sel=" + autoportHex(r.derived.get("g4_val_sel")) + " g4_val_cap_align=" + autoportHex(r.derived.get("g4_val_cap_align")) + " g4_val_cap=" + autoportHex(r.derived.get("g4_val_cap")) + " 用时 " + ms + "ms；" + deviceRecognitionText()
                     + (r.unknown.isEmpty() ? "" : "；仅静态部分适配，缺 " + r.unknown.size() + " 项核心数据符号，无法自动生成可运行 payload"));
             if (!r.unknown.isEmpty()) EventLog.append(this, "[autoport] 无法推导: " + r.unknown);
             File dir = new File(getFilesDir(), "autoport");
@@ -1110,6 +1110,7 @@ public class MainActivity extends Activity {
             try (java.io.FileOutputStream o = new java.io.FileOutputStream(fh)) { o.write(hdr.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
             EventLog.append(this, "[autoport] 已写入 " + fj.getAbsolutePath() + " / " + fh.getAbsolutePath());
             final String g4note = writeG4ProfileAutogen(dir, r);
+            final String runplanNote = writeG4RunplanAutogen(dir, r);
             String ib = autoportHex(r.derived.get("image_base"));
             String stx = autoportHex(r.derived.get("stext"));
             StringBuilder msg = new StringBuilder();
@@ -1117,18 +1118,20 @@ public class MainActivity extends Activity {
             msg.append(deviceRecognitionText()).append("\n\n");
             msg.append("release: ").append(release).append("\n");
             msg.append("符号数: ").append(ks.numSyms).append("\n");
-            msg.append("derived: ").append(r.derived.size()).append("/34    unknown: ").append(r.unknown.size()).append("\n");
+            msg.append("derived: ").append(r.derived.size()).append("/37    unknown: ").append(r.unknown.size()).append("\n");
             msg.append("image_base: ").append(ib).append("\n");
             msg.append("stext: ").append(stx).append("\n");
+            msg.append("零区 VAL: sel=").append(autoportHex(r.derived.get("g4_val_sel"))).append(" cap_align=").append(autoportHex(r.derived.get("g4_val_cap_align"))).append(" cap=").append(autoportHex(r.derived.get("g4_val_cap"))).append("\n");
             if (r.unknown.isEmpty()) {
-                msg.append("是否可生成: 是（静态推导 34/34；已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h）\n");
+                msg.append("是否可生成: 是（静态推导 37/37；已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h）\n");
             } else {
                 msg.append("是否可生成: 仅可生成静态 target 文件（已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h），无法自动生成可运行 payload\n");
                 msg.append("提示: 仅静态部分适配，缺 ").append(r.unknown.size()).append(" 项核心数据符号，无法自动生成可运行 payload\n");
             }
             if (!r.unknown.isEmpty()) msg.append("unknown 列表: ").append(r.unknown).append("\n");
             if (g4note != null) msg.append("\n").append(g4note).append("\n");
-            msg.append("\n说明：PEAM00/PEAT00 = 已内置完整 payload、实测通过（PEAT00 为社区真机）；PDYT20（A72）= 借用 PEAT00 payload（社区适配，未实测）；PECT30（A53）等 autoport 推导 34/34 = 仅静态适配，整链未验证、缺专属 LKM，不能直接 root；A9 23/34（缺数据符号）；Reno3 23/34（unknown 11）= 仅静态部分适配，缺核心数据符号，不能当可 root；4.9/4.19 拒绝。");
+            if (runplanNote != null) msg.append("\n").append(runplanNote).append("\n");
+            msg.append("\n说明：PEAM00/PEAT00 = 已内置完整 payload、实测通过（PEAT00 为社区真机）；PDYT20（A72）= 借用 PEAT00 payload（社区适配，未实测）；PECT30（A53）等 autoport 推导 37/37 = 仅静态适配，整链未验证、缺专属 LKM，不能直接 root；A9 25/37（缺数据符号；g4_val_sel 无候选）；Reno3 26/37（unknown 11）= 仅静态部分适配，缺核心数据符号，不能当可 root；4.9/4.19 拒绝。");
             final String fmsg = msg.toString();
             h.post(() -> {
                 try {
@@ -1217,6 +1220,64 @@ public class MainActivity extends Activity {
             return "g4-profile-autogen.json 已生成（9 字段齐全）；6 项可选/诊断字段未推导=0（oracle/oracle2/oracle3/cpu_pct/cpu_pct_m/paranoid_tbl）；整链仍受 G4_ROUNDS 固定地址与专属 LKM 限制，不能自动运行";
         } catch (Throwable t) {
             return "g4-profile-autogen: 生成失败 " + t;
+        }
+    }
+
+    /**
+     * 自动生成 g4 runplan（仅静态；仍不能自动运行）：当 g4 profile 九字段 + builtin_trusted_keys + g4_val_sel + g4_val_cap_align + g4_val_cap 全齐时，
+     * 写 App 私有 autoport/g4-runplan-autogen.txt（G4_ROUNDS 用新零区地址；guard_H_addr=builtin_trusted_keys）；缺任一字段不生成。
+     */
+    private String writeG4RunplanAutogen(File dir, com.ksuadapt.lspriv.autoport.AutoTarget.Result r) {
+        String[] need = {"image_base", "init_task", "init_cred", "selinux_state", "copy_from_user", "do_ipv6_setsockopt", "task_real_cred", "task_cred", "fair_sched_class",
+                "builtin_trusted_keys", "g4_val_sel", "g4_val_cap_align", "g4_val_cap"};
+        java.util.List<String> miss = new java.util.ArrayList<>();
+        java.util.LinkedHashMap<String, Long> vals = new java.util.LinkedHashMap<>();
+        for (String k : need) {
+            Object v = r.derived.get(k);
+            Long lv = null;
+            if (v instanceof Number) lv = ((Number) v).longValue();
+            else if (v != null) {
+                try {
+                    String sv = String.valueOf(v).trim();
+                    lv = (sv.startsWith("0x") || sv.startsWith("0X")) ? Long.parseUnsignedLong(sv.substring(2), 16) : Long.decode(sv);
+                } catch (Throwable ignored) {}
+            }
+            if (lv == null) miss.add(k); else vals.put(k, lv);
+        }
+        if (!miss.isEmpty()) {
+            EventLog.append(this, "[autoport] g4 runplan 未生成（缺 " + miss + "）");
+            return "g4-runplan-autogen: 未生成（缺 " + miss.size() + " 项字段：" + miss + "；不猜）";
+        }
+        String sel = String.format(java.util.Locale.ROOT, "%016x", vals.get("g4_val_sel").longValue());
+        long capAlignL = vals.get("g4_val_cap_align").longValue();
+        String capAlign = String.format(java.util.Locale.ROOT, "%016x", capAlignL);
+        String cap = String.format(java.util.Locale.ROOT, "%016x", vals.get("g4_val_cap").longValue());
+        String capA0c = String.format(java.util.Locale.ROOT, "%016x", capAlignL + 0xcL);
+        String capA10 = String.format(java.util.Locale.ROOT, "%016x", capAlignL + 0x10L);
+        String selState = String.format(java.util.Locale.ROOT, "%016x", vals.get("selinux_state").longValue());
+        String selStateM2 = String.format(java.util.Locale.ROOT, "%016x", vals.get("selinux_state").longValue() - 2L);
+        String fair = String.format(java.util.Locale.ROOT, "%016x", vals.get("fair_sched_class").longValue());
+        String H = String.format(java.util.Locale.ROOT, "%016x", vals.get("builtin_trusted_keys").longValue());
+        String rounds = "selinux_state,cred+0x24,cred+0x04,abs:0x" + capA0c + "+slide,abs:0x" + capA10 + "+slide,cred+0x40=0x" + cap + "+slide,dyn:0x90=0x" + cap + "+slide,abs:0x" + selStateM2 + "+slide=0x" + sel + "+slide";
+        StringBuilder sb = new StringBuilder();
+        sb.append("# TideRoot autogen g4 runplan (static only; no LKM, NOT auto-run)\n");
+        sb.append("# 静态推导；实际运行仍只用本机内置 payload（PEAM00/PEAT00；PDYT20 借用 PEAT00），不会用自选 boot 覆盖运行时。\n");
+        sb.append("profile=autogen\n");
+        sb.append("selinux_state=0x").append(selState).append("\n");
+        sb.append("fair_sched_class=0x").append(fair).append("\n");
+        sb.append("builtin_trusted_keys=0x").append(H).append("\n");
+        sb.append("g4_val_sel=0x").append(sel).append("\n");
+        sb.append("g4_val_cap_align=0x").append(capAlign).append("\n");
+        sb.append("g4_val_cap=0x").append(cap).append("\n");
+        sb.append("G4_ROUNDS='").append(rounds).append("'\n");
+        sb.append("guard_H_addr=0x").append(H).append("\n");
+        try {
+            File f = new File(dir, "g4-runplan-autogen.txt");
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+            EventLog.append(this, "[autoport] g4-runplan-autogen.txt 已生成（仅静态；仍缺专属 LKM，不能自动运行）");
+            return "g4-runplan-autogen.txt 已生成（仅静态；仍缺专属 LKM，不能自动运行）";
+        } catch (Throwable t) {
+            return "g4-runplan-autogen: 生成失败 " + t;
         }
     }
 

@@ -7,7 +7,7 @@ import java.util.HashMap;
 /**
  * 从裸 ARM64 内核 Image（4.14 风格，小端，非 PC-relative kallsyms）里离线解析 kallsyms。
  * 移植自 vmlinux-to-elf 的 KallsymsFinder（只保留 Image + 4.14 所需路径）。
- * 注意：applyRela 会就地修改传入的字节数组（先 apply 再解析名字/地址）。
+ * 注意：applyRela 只在 parse 内部的拷贝上就地修改（不修改调用方传入的字节数组；原始 Image 字节保留给 AutoTarget 的零区 VAL 扫描等使用）。
  */
 public final class Kallsyms {
     public static class KallsymsError extends RuntimeException {
@@ -35,7 +35,7 @@ public final class Kallsyms {
 
     public static Kallsyms parse(byte[] image) {
         Kallsyms k = new Kallsyms();
-        k.img = image;
+        k.img = image == null ? null : image.clone(); // 内部拷贝：applyRela 不污染调用方原始 Image（AutoTarget VAL 零区扫描需原始字节）
         k.findVersion();
         k.findTokenTable();
         k.findTokenIndex();

@@ -248,3 +248,11 @@ suki/               SukiSU-Nova 的 4.14 适配补丁（kernel/compat_414.c 等 
 - 推导项 33→34：PEAM00/A53/A72 34/34；Reno3/A9 23/34（unknown 11 不变：task_comm/task_real_cred/task_cred/init_task/init_cred/selinux_state/sys_call_table/mntns_ops/proc_mounts_ops/proc_mountinfo_ops/proc_mountstats_ops）。
 - target-autogen.json/.h 含 `builtin_trusted_keys`（h 里 `BUILTIN_TRUSTED_KEYS_OFF`）；9 字段 g4-profile-autogen 逻辑不变；运行时仍只用内置 payload（PEAM00/PEAT00；PDYT20 借用 PEAT00 未实测），自选 boot 仍静态、不替换运行时 profile。
 - **v2.6 APK**：md5 `799f5a53effbdc2c0b1f6cf41fc517ed`，6,453,309 B；dist/Release 同步更新。
+
+
+## TideRoot v2.7 · autoport 37 项（零区 VAL 自动选择 + g4-runplan 模板）
+
+- autoport 新增零区 VAL 自动推导：`g4_val_sel`（Image 零区 1MB 对齐、byte2 非 0 候选取 VA 最高）、`g4_val_cap_align`（镜像末尾后 1MB 对齐且 bit21 置位）、`g4_val_cap=align-2`；Kallsyms 在内部拷贝上重定位，不污染原始 Image。
+- 实测：PEAM00 `0xffffff800ad00000 / 0xffffff800af00000 / 0xffffff800aeffffe`（与现用脚本等价）；A53 `0xffffff8009d00000 / 0xffffff800b200000 / 0xffffff800b1ffffe`（真机 37/37，生成 runplan）；A72 同 PEAM00；Reno3 26/37（unknown 11）；A9 25/37（unknown 12，g4_val_sel 无候选）。
+- 37/37 + 九字段 + builtin_trusted_keys 齐时生成 `autoport/g4-runplan-autogen.txt`（G4_ROUNDS 字符串、guard_H_addr 等）；仍缺专属 LKM，不能自动运行；自选 boot 仍仅静态、不替换运行时 payload。
+- **v2.7 APK**：md5 `7e03a0d494253f097de4a036fe720631`，6,453,309 B；dist/Release 同步更新。
