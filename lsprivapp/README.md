@@ -10,7 +10,7 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
 ## 当前版本
 
 - 应用名：`TideRoot`（包名仍为 `com.ksuadapt.lspriv`，升级安装不丢数据）
-- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `31d06107c5cff8b4ed965c7a3de9bde2`，4,904,465 B）
+- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `f90b094a8f00e8bd3917cf4bb8ca0792`，6,453,309 B）
 - profile：4.14.186+，`prepare_max_attempts=6`、`prepare_timeout_ms=360000`
 - 主二进制（自动策略）：`346a319180c7efe2a6fcc187c5ef8f8e`，3,088,904 B
 - 兼容二进制（旧候选策略）：`6fa1112062ebbac034847a5a353c11fa`，3,089,160 B
@@ -28,7 +28,11 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
   - **旧 g4 快速**：内置 `app/assets/g4/` 7 文件，部署到 `/data/local/tmp/cb1`。2026-12-29/30 修复：每次运行唯一 `dyn_h27_<pid>_<epoch>.txt`（旧固定名被上一发 root 建为 unlabeled 后 shell 写不进）；成功判据收紧为 `probe156.out` 同时含 `all done + ka=0 + ir=0 + mg=0`（不再假成功）；标准激活改为 `$KS debug su` 内 `setsid` 的 detached root 脚本（stop/start zygote + ksud + `ACT_DONE`，不再被 stop zygote 带死）；激活日志写到 App 外部 files 目录（`g4_activate_<N>_<boot6>.log`），`recoverG4InFlight`/`kickWorker` 支持 Shizuku 未运行也本地确认 DONE，不误 reboot。
   - **实测**：PEAM00 g4 窗口约 8 秒成功，`ksu=1`、Enforcing、zygote/system_server/SystemUI 从开机存活、不黑不重启（g4+不执行激活 2 发成功）；g4+标准激活 boot 不变、K=1、lspd/zygiskd64 起来，外部日志 `G4_ACT_START+ACT_DONE`，App 恢复 DONE。单发约 6/7（86%，1 次 round0 同签名崩）；失败后自动重试累计两发约 98%+，重启后需重新启动 Shizuku 才续跑。
   - **实验 permissive**：能加载 policy_perm 跑完 W5/W4，但 policy 只能在 W2 root 后的 B 阶段加载，W1→B 约 100 秒 allow-all 仍会杀 App/框架，**不能避免黑屏**；UI/日志已标实验。
-  - **Zygisk Next 1.5.4** 要求 UAPI 7+（KernelSU 3.3.2+）；当前 SukiSU-Nova 3.0.0 LKM 为 UAPI 6，请用 **Zygisk Next 1.5.3**（UAPI 6 可用，LSPosed 正常）。
+  - **自动机型识别（v2.4）**：`Tune.deviceTarget()` 按 Build.MODEL/ro.product.model/指纹识别 PEAM00 / PEAT00，自动选择内置 payload：PEAM00 用 `assets/g4/`（g4k250/launch_probe156.sh/profile-peam00.json/kernelsu22v-signed.ko），PEAT00 用 `assets/g4_peat00/`（g4k249_peat00/launch_probe151_peat00.sh/profile-peat00.json/kernelsu21v-peat00-signed.ko，含唯一 `dyn_h25_…` 修复）；未知机型不跑 g4（提示未内置整链 payload）。PEAT00 内置 payload 来自社区真机验证，TideRoot 里 PEAT00 分支仅完成静态核对（资产/md5/路径/dex），本轮未在 PEAT00 真机复跑。
+- **自选 boot.img 自动适配（v2.4，仅静态推导）**：设置卡入口“自选 boot.img 自动适配”，SAF 选 boot.img/raw Image/gz（v0-v4，拒绝 VNDRBOOT），旧 rootapp 的 `autoport`（A64/AutoTarget/BootImg/Kallsyms）已移植到 `com.ksuadapt.lspriv.autoport`；仅接受 4.14.x，推导 32 项并写 App 私有 `autoport/target-autogen.json/.h`，UI 展示 derived/unknown、十六进制 image_base/stext 和 unknown 列表。**注意：自选 boot 只做静态分析，不替换运行时 payload/profile；实际 g4 仍用内置 PEAM00/PEAT00 payload，未知机型不会运行。**
+  - 样本结果：PEAM00/PEAT00 旧记录 32/0；PECT30（A53）/PDYT20（A72）boot.img 32/0（仅静态适配，整链未验证、缺专属 LKM，不能直接 root）；A9 21/11（缺数据符号）；**OPPO Reno3 5G boot.img（4.14.186+，md5 bab6535a…，syms 131854）21/32**，unknown 11=[task_comm, task_real_cred, task_cred, init_task, init_cred, selinux_state, sys_call_table, mntns_ops, proc_mounts_ops, proc_mountinfo_ops, proc_mountstats_ops] → 仅静态部分适配，无法生成可运行 payload；reno 4.9.227/reno4 4.19.157 拒绝。
+  - 若 autoport 结果含 g4 profile 八字段（image_base/init_task/init_cred/selinux_state/copy_from_user/do_ipv6_setsockopt/task_real_cred/task_cred）会另写 `g4-profile-autogen.json`，并提示仍缺 `fair_sched_class/oracle/oracle2/oracle3/cpu_pct/cpu_pct_m/paranoid_tbl`，不能自动跑。
+- **Zygisk Next 1.5.4** 要求 UAPI 7+（KernelSU 3.3.2+）；当前 SukiSU-Nova 3.0.0 LKM 为 UAPI 6，请用 **Zygisk Next 1.5.3**（UAPI 6 可用，LSPosed 正常）。
 - **激活方式**（独立一行，可和执行策略自由组合）：`标准（停/启 zygote，推荐）`、`软重启（ksud soft-reboot）`、`不执行任何操作（只跑 exploit，不激活）`。不执行任何操作模式不启动 watcher、不传 `LSPRIVILEGE_KS`（native 输出 `[auto-activate] skipped (no LSPRIVILEGE_KS)`）、不调 zygote，适合还没装 LSPosed 的用户；成功后状态为 `NO_ACTIVATE`「已加载 KernelSU / 未执行激活操作（LSPosed 未加载）」，不会误报已激活。
 - **防黑屏开关（默认开）**：开始 exploit 前通过 Shizuku 保存并设置 `screen_off_timeout=1800000`、`stay_on_while_plugged_in=7`、`lockscreen.disabled=1`，结束后/下次连接时恢复原值。只能减少息屏/锁屏，不阻止 allow-all 窗口内 zygote/SystemUI 崩溃导致的黑屏；真正短窗口不黑屏方向见 Release 里的旧 g4 快速方案。
 - **本地 ACT_DONE 确认（不依赖 Shizuku）**：当 runlog 成功判据满足、`/data/local/tmp/lspriv/.auto_activate.log` 含独立行 `ACT_DONE` 且本地 `boot_id` 与 attempt 的 `bootIdBefore` 相同，App 直接 `success(DONE)`（日志「本地 ACT_DONE 确认」），不再卡在 `WAIT_SHIZUKU`；Shizuku 连上后再用探针复核。软重启/标准激活都适用。
@@ -112,3 +116,9 @@ dist/tideroot_1.0.apk       已签名成品 APK
 
 本项目仅用于本人设备的内核研究与临时调试用途。设备解锁与 root 会降低系统安全性；
 刷写或运行前请确认你有设备的所有权与操作授权。许可证见仓库根目录 `LICENSE`。
+
+
+## v2.4 自动适配限制（务必读）
+
+- 自选 boot.img **不会**改变 TideRoot 运行时使用的 boot/profile；它只是把 `target-autogen.json/.h` 写到 App 私有目录（`/data/user/0/com.ksuadapt.lspriv/files/autoport/`），供查看/复制/后续人工适配使用。g4 运行时只用本机内置 payload（PEAM00/PEAT00）。
+- 要让 A53/A72 等新机型真正自动 root，仍需：① 自动推导/确认 g4 profile 剩余 7 个地址（fair_sched_class/oracle*/cpu_pct*/paranoid_tbl）；② 为该机型生成匹配的 kernelsu414 LKM（compat_414 的 sys_call_table/mntns_ops/proc_* ops 等）；③ 处理 ROM 专属 C 类 hook（oplus_root_check/SELinux 类型/permissive_map/seccomp/bootreason）；④ 真机整链验证。目前只有 PEAM00/PEAT00 有完整内置 payload。

@@ -224,3 +224,11 @@ suki/               SukiSU-Nova 的 4.14 适配补丁（kernel/compat_414.c 等 
 本仓库自己的代码（`exploit/`、`rootapp/`、`tools/`、`docs/`）用 MIT；`suki/` 是对 GPL-3.0 的 SukiSU-Nova 的补丁，随上游 GPL-3.0。
 
 > 仅供自己的设备研究。用之前先确认你清楚「重启就没了」以及崩了会重启这件事。
+
+
+## TideRoot v2.4 · 自动适配与双机型 payload
+
+- **自动识别 PEAM00 / PEAT00**：TideRoot 按机型自动选内置 g4 payload（PEAM00 `assets/g4/`，PEAT00 `assets/g4_peat00/`，各 7 文件）；未知机型提示未内置整链 payload 并阻止 g4。PEAT00 payload 沿用社区真机验证的 g4k249_peat00 + 专属 LKM + 唯一 `dyn_h25` 修复，TideRoot 的 PEAT00 分支仅静态核对（资产/md5/路径/dex），未在本机外真机复跑。
+- **自选 boot.img 自动适配（仅静态）**：设置卡新增“自选 boot.img 自动适配”，移植 rootapp 的 autoport（4.14.x，仅推导 32 项 target 常量），写 `autoport/target-autogen.json/.h` 并展示 derived/unknown、十六进制 image_base/stext；**不替换运行时 boot/profile，g4 运行仍用本机内置 payload；未知机型不会运行**。
+- **自动适配结果样本**：A53/PDYT20 32/32（仅静态、缺专属 LKM，不能直接 root）；A9 21/11；OPPO Reno3 5G（用户提供 `boot.img`，4.14.186+，syms 131854）**21/32、缺 11 项核心数据符号**（task_comm/cred offsets、init_task/init_cred/selinux_state、sys_call_table/mntns_ops/proc_* ops），只能静态部分分析，不能生成可运行 payload；reno 4.9/reno4 4.19 拒绝。
+- **v2.4 APK**：md5 `f90b094a8f00e8bd3917cf4bb8ca0792`，6,453,309 B；dist/Release 同步更新。详细限制见 `lsprivapp/README.md`。

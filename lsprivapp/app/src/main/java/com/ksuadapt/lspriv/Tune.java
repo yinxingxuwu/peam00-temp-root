@@ -185,6 +185,69 @@ public final class Tune {
         return false;
     }
 
+    // ==== PEAT00 g4 payload（独立目录 assets/g4_peat00/；同 /data/local/tmp/cb1、同激活/KS 路径；与 PEAM00 只有文件名/探测名/日志名/probe 输出不同） ====
+
+    public static final String[] G4_PEAT00_ASSETS = {
+            "g4k249_peat00",
+            "launch_probe151_peat00.sh",
+            "profile-peat00.json",
+            "bpfread_abs",
+            "keyadd",
+            "test_cert.der",
+            "kernelsu21v-peat00-signed.ko",
+    };
+    public static final String[] G4_PEAT00_ASSET_MD5 = {
+            "adaee492d230c2237bbfe5178e4fc654", // g4k249_peat00 182584B
+            "9b9106a5e621f0ff28add2d7c36b2463", // launch_probe151_peat00.sh 2103B（唯一 dyn_h25_<pid>_<epoch>.txt）
+            "0db6109abef196667af479c07c1d8a96", // profile-peat00.json 577B
+            "77bc990ecb62613f4d7c6c816d3b67ce", // bpfread_abs 9608B
+            "010622c522a31aee68a35ce9a74f7953", // keyadd 9272B
+            "53453d68b61dba9c8f618e48c5fc4c6e", // test_cert.der 1305B
+            "875e5e3362a13169563eff4d52ef0f43", // kernelsu21v-peat00-signed.ko 5114693B
+    };
+    public static final String[] G4_PEAT00_ASSETS_EXEC = {"g4k249_peat00", "bpfread_abs", "keyadd", "launch_probe151_peat00.sh"};
+
+    /**
+     * 机型识别（按 Build.MODEL / ro.product.model / fingerprint）：
+     *   PEAT00 → "peat00"（已内置完整 payload、社区真机实测通过）；
+     *   PEAM00 → "peam00"（已内置完整 payload、实测通过）；
+     *   未知   → ""（未内置整链 payload，可用自选 boot.img 自动适配（仅静态），g4 不硬跑）。
+     */
+    public static String deviceTarget() {
+        String model = "";
+        try { if (android.os.Build.MODEL != null) model = android.os.Build.MODEL; } catch (Throwable ignored) {}
+        String roModel = "";
+        try { roModel = String.valueOf(System.getProperty("ro.product.model")); } catch (Throwable ignored) {}
+        String fp = "";
+        try { if (android.os.Build.FINGERPRINT != null) fp = android.os.Build.FINGERPRINT; } catch (Throwable ignored) {}
+        String all = (model + " " + roModel + " " + fp).toUpperCase(java.util.Locale.ROOT);
+        if (all.contains("PEAT00")) return "peat00";
+        if (all.contains("PEAM00")) return "peam00";
+        return "";
+    }
+
+    public static String targetLabel(String target) {
+        if ("peat00".equals(target)) return "PEAT00";
+        if ("peam00".equals(target)) return "PEAM00";
+        return "未知";
+    }
+
+    public static String[] g4Assets(String target) { return "peat00".equals(target) ? G4_PEAT00_ASSETS : G4_ASSETS; }
+    public static String[] g4AssetMd5(String target) { return "peat00".equals(target) ? G4_PEAT00_ASSET_MD5 : G4_ASSET_MD5; }
+    public static String g4AssetPrefix(String target) { return "peat00".equals(target) ? "g4_peat00/" : "g4/"; }
+
+    public static boolean isG4ExecAssetFor(String target, String name) {
+        String[] arr = "peat00".equals(target) ? G4_PEAT00_ASSETS_EXEC : G4_ASSETS_EXEC;
+        for (String s : arr) if (s.equals(name)) return true;
+        return false;
+    }
+
+    /** 每机型 g4 文件名 / 探测输出 / 内核日志名 / profile 名（PEAM00 保持原值不变）。 */
+    public static String g4LaunchScript(String target) { return "peat00".equals(target) ? "launch_probe151_peat00.sh" : "launch_probe156.sh"; }
+    public static String g4ProbeOut(String target) { return "peat00".equals(target) ? "probe151p.out" : "probe156.out"; }
+    public static String g4KpLog(String target) { return "peat00".equals(target) ? "kp221.log" : "kp225.log"; }
+    public static String g4ProfileName(String target) { return "peat00".equals(target) ? "profile-peat00.json" : "profile-peam00.json"; }
+
     // ==== 持久化状态码 ====
 
     public static final String ST_IDLE = "IDLE";

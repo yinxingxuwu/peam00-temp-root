@@ -1,7 +1,7 @@
 APK: build/out/tideroot_1.0.apk (byte-identical copy of lsprivapp_1.0.apk)
-size: 4904465
-md5: 31d06107c5cff8b4ed965c7a3de9bde2
-sha256: ea2c2fdc5e0ec16183749669b1e37dddffd540bd4a06f93ecf6c1d940034bb7f
+size: 6453309
+md5: f90b094a8f00e8bd3917cf4bb8ca0792
+sha256: 6574f647e7fb4290711dfca76c7749d0c42c431aa51911dde7e4a648e05346e0
 lsprivapp_1.0.apk identical: True
 OK   assets/lsprivilege size=3088904 md5=346a319180c7efe2a6fcc187c5ef8f8e
 OK   assets/lsprivilege_legacy size=3089160 md5=6fa1112062ebbac034847a5a353c11fa
@@ -17,10 +17,16 @@ OK   assets/g4/bpfread_abs size=9608 md5=77bc990ecb62613f4d7c6c816d3b67ce
 OK   assets/g4/keyadd size=9272 md5=010622c522a31aee68a35ce9a74f7953
 OK   assets/g4/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
 OK   assets/g4/kernelsu22v-signed.ko size=5129069 md5=64d04ebdf2fdad7783acbc01a271ff83
+OK   assets/g4_peat00/g4k249_peat00 size=182584 md5=adaee492d230c2237bbfe5178e4fc654
+OK   assets/g4_peat00/launch_probe151_peat00.sh size=2103 md5=9b9106a5e621f0ff28add2d7c36b2463
+OK   assets/g4_peat00/profile-peat00.json size=577 md5=0db6109abef196667af479c07c1d8a96
+OK   assets/g4_peat00/bpfread_abs size=9608 md5=77bc990ecb62613f4d7c6c816d3b67ce
+OK   assets/g4_peat00/keyadd size=9272 md5=010622c522a31aee68a35ce9a74f7953
+OK   assets/g4_peat00/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
+OK   assets/g4_peat00/kernelsu21v-peat00-signed.ko size=5114693 md5=875e5e3362a13169563eff4d52ef0f43
 OK   assets/policy_perm size=919431 md5=942fca27b6e4351256f999bc1a4a2139
 OK   assets/libselfattr.so size=7896 md5=66af688711ea057fd955a42b6c96bd99
 OK   assets/bpfread_wrapper.sh size=9064 md5=58cdc6f344888cd3d8f20edd081917eb
 ALL_ASSETS_OK
-entries: 23
-dex strings: 25/25 missing=[]
-old copy strings still in dex: []
+entries: 30 | assets: 24
+dex strings: 27/27 missing=[]

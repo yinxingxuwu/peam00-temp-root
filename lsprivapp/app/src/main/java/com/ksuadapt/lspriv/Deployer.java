@@ -147,33 +147,42 @@ public final class Deployer {
     // ---------------------------------------------------------------- g4（旧 g4 快速方案）部署
 
     /**
-     * g4 策略：通过 Shizuku shell 把 7 个 g4 assets（assets/g4/ 前缀）部署到 /data/local/tmp/cb1。
+     * g4 策略：按机型（Tune.deviceTarget()：peam00/peat00）把对应 7 个 g4 assets 部署到 /data/local/tmp/cb1。
+     *   PEAM00：assets/g4/（g4k250、launch_probe156.sh、profile-peam00.json、kernelsu22v-signed.ko、bpfread_abs、keyadd、test_cert.der）
+     *   PEAT00：assets/g4_peat00/（g4k249_peat00、launch_probe151_peat00.sh、profile-peat00.json、kernelsu21v-peat00-signed.ko、bpfread_abs、keyadd、test_cert.der）
      * 流程同 deployAll：cat > name.tmp（pipe，失败 base64 兜底）→ md5sum 校验 → mv -f；
-     * chmod 755: g4k250/bpfread_abs/keyadd/launch_probe156.sh；644: 其余；wc -c 核对大小。
-     * 日志前缀 [deploy-g4]；只能在非窗口期调用（窗口期由调用方保证不进入这里）。
+     * chmod 755 按机型 exec 表；其余 644；wc -c 核对大小；日志 [deploy-g4]；未知机型不部署（g4 不硬跑）。
      */
     public static boolean deployG4(Context ctx) {
+        String target = Tune.deviceTarget();
+        if (target.isEmpty()) {
+            log(ctx, "[deploy-g4] 未识别机型：未内置整链 payload，可用自选 boot.img 自动适配（仅静态）；不部署/不运行 g4");
+            return false;
+        }
+        String[] assets = Tune.g4Assets(target);
+        String[] md5s = Tune.g4AssetMd5(target);
+        String prefix = Tune.g4AssetPrefix(target);
         ShizukuShell.Res mk = ShizukuShell.sh("mkdir -p " + Tune.G4_DEVICE_DIR + " && chmod 755 " + Tune.G4_DEVICE_DIR, 20);
         if (mk.rc != 0) {
             log(ctx, "[deploy-g4] mkdir -p 失败 rc=" + mk.rc + " " + mk.all());
             return false;
         }
-        log(ctx, "[deploy-g4] 开始部署 " + Tune.G4_ASSETS.length + " 个文件 → " + Tune.G4_DEVICE_DIR);
+        log(ctx, "[deploy-g4] 开始部署 " + assets.length + " 个文件（target=" + target + "，asset 前缀 " + prefix + "）→ " + Tune.G4_DEVICE_DIR);
         Map<String, Integer> sizes = new LinkedHashMap<>();
         int ok = 0;
-        for (int i = 0; i < Tune.G4_ASSETS.length; i++) {
-            String name = Tune.G4_ASSETS[i];
-            String want = Tune.G4_ASSET_MD5[i];
+        for (int i = 0; i < assets.length; i++) {
+            String name = assets[i];
+            String want = md5s[i];
             byte[] data;
             try {
-                data = ShizukuShell.readAsset(ctx, "g4/" + name);
+                data = ShizukuShell.readAsset(ctx, prefix + name);
             } catch (Throwable t) {
-                log(ctx, "[deploy-g4] 读 asset 失败 g4/" + name + ": " + t);
+                log(ctx, "[deploy-g4] 读 asset 失败 " + prefix + name + ": " + t);
                 return false;
             }
             String got = ShizukuShell.md5hex(data);
             if (!want.equals(got)) {
-                log(ctx, "[deploy-g4] asset md5 与预期不符 g4/" + name + " got=" + got + " want=" + want);
+                log(ctx, "[deploy-g4] asset md5 与预期不符 " + prefix + name + " got=" + got + " want=" + want);
                 return false;
             }
             sizes.put(name, data.length);
@@ -203,23 +212,27 @@ public final class Deployer {
             if (!good) return false;
         }
         StringBuilder ch = new StringBuilder("chmod 755");
-        for (String name : Tune.G4_ASSETS) if (Tune.isG4ExecAsset(name)) ch.append(" ").append(Tune.G4_DEVICE_DIR).append("/").append(name);
+        for (String name : assets) if (Tune.isG4ExecAssetFor(target, name)) ch.append(" ").append(Tune.G4_DEVICE_DIR).append("/").append(name);
         ch.append(" && chmod 644");
-        for (String name : Tune.G4_ASSETS) if (!Tune.isG4ExecAsset(name)) ch.append(" ").append(Tune.G4_DEVICE_DIR).append("/").append(name);
+        for (String name : assets) if (!Tune.isG4ExecAssetFor(target, name)) ch.append(" ").append(Tune.G4_DEVICE_DIR).append("/").append(name);
         ShizukuShell.Res chR = ShizukuShell.sh(ch.toString(), 20);
         if (chR.rc != 0) { log(ctx, "[deploy-g4] chmod 失败 rc=" + chR.rc + " " + chR.all()); return false; }
-        log(ctx, "[deploy-g4] chmod 755: g4k250 launch_probe156.sh bpfread_abs keyadd; 644: profile-peam00.json test_cert.der kernelsu22v-signed.ko");
+        StringBuilder chlog = new StringBuilder("[deploy-g4] chmod 755:");
+        for (String name : assets) if (Tune.isG4ExecAssetFor(target, name)) chlog.append(" ").append(name);
+        chlog.append("; 644:");
+        for (String name : assets) if (!Tune.isG4ExecAssetFor(target, name)) chlog.append(" ").append(name);
+        log(ctx, chlog.toString());
         StringBuilder szCmd = new StringBuilder();
-        for (String name : Tune.G4_ASSETS) {
+        for (String name : assets) {
             if (szCmd.length() > 0) szCmd.append("; ");
             szCmd.append("wc -c < ").append(Tune.G4_DEVICE_DIR).append("/").append(name);
         }
         ShizukuShell.Res szR = ShizukuShell.sh(szCmd.toString(), 30);
         String[] gotSizes = szR.out == null ? new String[0] : szR.out.trim().split("\\s+");
-        boolean sizeOk = gotSizes.length == Tune.G4_ASSETS.length;
+        boolean sizeOk = gotSizes.length == assets.length;
         StringBuilder check = new StringBuilder("[deploy-g4] 大小核对:");
-        for (int i = 0; i < Tune.G4_ASSETS.length; i++) {
-            String name = Tune.G4_ASSETS[i];
+        for (int i = 0; i < assets.length; i++) {
+            String name = assets[i];
             int expect = sizes.get(name);
             long actual = -1;
             if (i < gotSizes.length) { try { actual = Long.parseLong(gotSizes[i].trim()); } catch (Throwable ignored) {} }
@@ -229,8 +242,8 @@ public final class Deployer {
         }
         log(ctx, check.toString());
         if (!sizeOk) return false;
-        log(ctx, "[deploy-g4] 完成 " + ok + "/" + Tune.G4_ASSETS.length + " 全部校验通过");
-        return ok == Tune.G4_ASSETS.length;
+        log(ctx, "[deploy-g4] 完成 " + ok + "/" + assets.length + " 全部校验通过（target=" + target + "，profile=" + Tune.g4ProfileName(target) + "，probe=" + Tune.g4ProbeOut(target) + "，运行 payload=内置 " + target + "）");
+        return ok == assets.length;
     }
 
     // ---------------------------------------------------------------- permissive（不黑屏）额外部署

@@ -963,7 +963,17 @@ public class RetryService extends Service {
      * 超时/启动失败 → 保守失败（g4HandleFailure：同 boot → advanceAttempt + reboot；boot 已变 → 直接下一 attempt）。
      */
     private int runG4Attempt(int N, String bootNow, int bc) {
-        log("[g4] 开始：旧 g4 快速方案（profile=peam00，短窗口）");
+        String target = Tune.deviceTarget();
+        if (target.isEmpty()) {
+            log("[g4] 未识别机型（Build.MODEL=" + (android.os.Build.MODEL == null ? "?" : android.os.Build.MODEL) + "）：未内置整链 payload，可用自选 boot.img 自动适配（仅静态）；g4 不执行");
+            prefs.setInFlight(false);
+            prefs.setRetryActive(false);
+            setState(Tune.ST_ERROR);
+            return R_STOP;
+        }
+        final String probeName = Tune.g4ProbeOut(target);
+        final String launchScript = Tune.g4LaunchScript(target);
+        log("[g4] 开始：旧 g4 快速方案（profile=" + target + "，短窗口，运行 payload=内置 " + target + "；自选 boot.img 的 target-autogen 仅静态、不参与运行）");
         // 安全期：防黑屏（与策略/激活方式无关）
         if (prefs.antiBlackoutSaved()) restoreAntiBlackout();
         if (prefs.antiBlackout()) applyAntiBlackout();
@@ -983,8 +993,8 @@ public class RetryService extends Service {
         setState(Tune.ST_RUNNING);
         logPidSnapshot("g4-before"); // g4 启动前：本地 /proc PID 快照
         try {
-            ShizukuShell.Res lr = ShizukuShell.sh("cd /data/local/tmp/cb1 && sh launch_probe156.sh > /data/local/tmp/cb1/launch.log 2>&1", 30);
-            log("[g4] launched profile=peam00" + (lr.rc == 0 ? "" : "（launch rc=" + lr.rc + " " + lr.all() + "）"));
+            ShizukuShell.Res lr = ShizukuShell.sh("cd /data/local/tmp/cb1 && sh " + launchScript + " > /data/local/tmp/cb1/launch.log 2>&1", 30);
+            log("[g4] launched profile=" + target + "（script=" + launchScript + "）" + (lr.rc == 0 ? "" : "（launch rc=" + lr.rc + " " + lr.all() + "）"));
         } catch (Throwable t) {
             log("[g4] 启动异常: " + t);
             return g4HandleFailure(N, bootNow, "g4 启动异常: " + t);
@@ -995,7 +1005,7 @@ public class RetryService extends Service {
         boolean g4ok = false;
         int round = 0;
         while (true) {
-            if (!prefs.retryActive()) { log("[stop] 用户停止；g4 等待退出（不杀 g4k250 进程）"); setState(Tune.ST_STOPPED); return R_STOP; }
+            if (!prefs.retryActive()) { log("[stop] 用户停止；g4 等待退出（不杀 g4 进程）"); setState(Tune.ST_STOPPED); return R_STOP; }
             round++;
             String lb = readBootIdLocal();
             boolean lbChanged = !lb.isEmpty() && !bootNow.isEmpty() && !lb.equals(bootNow);
@@ -1008,30 +1018,30 @@ public class RetryService extends Service {
                 return R_CONTINUE; // 新 boot，下一 attempt（不在同 boot 重试）
             }
             try {
-                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/probe156.out 2>/dev/null", 20);
+                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/" + probeName + " 2>/dev/null", 20);
                 String out = pr.out == null ? "" : pr.out;
                 if (out.contains("all done")) {
                     // g4 成功判据：all done 且 ka=0、ir=0、mg=0 全通过（keyadd / insmod / grep kernelsu 均成功）；缺任一项不得误报成功
                     boolean ka = out.contains("ka=0"), ir = out.contains("ir=0"), mg = out.contains("mg=0");
                     if (ka && ir && mg) {
                         g4ok = true;
-                        log("[g4] probe156.out 校验通过：all done + ka=0 + ir=0 + mg=0");
+                        log("[g4] " + probeName + " 校验通过：all done + ka=0 + ir=0 + mg=0");
                         break;
                     }
                     log("[g4] all done 但 ka/ir/mg 校验未通过（不可误报成功）：ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "；tail: " + lastLines(out, 3));
                     return g4HandleFailure(N, bootNow, "all done 但 ka/ir/mg 校验未通过（ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "）");
                 }
                 if (round == 1 || round % 8 == 0) {
-                    log("[g4] 等待 probe156.out 的 all done（第 " + round + " 轮，" + ((SystemClock.uptimeMillis() - t0) / 1000) + "s，tail: " + lastLines(out, 2) + "）");
+                    log("[g4] 等待 " + probeName + " 的 all done（第 " + round + " 轮，" + ((SystemClock.uptimeMillis() - t0) / 1000) + "s，tail: " + lastLines(out, 2) + "）");
                 }
             } catch (Throwable t) {
-                if (round == 1) log("[g4] 读 probe156.out 异常（继续等）: " + t);
+                if (round == 1) log("[g4] 读 " + probeName + " 异常（继续等）: " + t);
             }
             if (SystemClock.uptimeMillis() - t0 >= 150_000L) break;
             sleepQuiet(2500);
         }
         if (!g4ok) {
-            return g4HandleFailure(N, bootNow, "超时（150s 内 probe156.out 未出现 all done）");
+            return g4HandleFailure(N, bootNow, "超时（150s 内 " + probeName + " 未出现 all done）");
         }
         // 成功前再确认本地 boot_id 未变
         String lb2 = readBootIdLocal();
@@ -1040,7 +1050,7 @@ public class RetryService extends Service {
             if (!advanceAttempt(N)) return R_STOP;
             return R_CONTINUE;
         }
-        log("[g4] 成功：probe156.out 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
+        log("[g4] 成功：" + probeName + " 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
         logPidSnapshot("g4-after");
         return g4AfterExploitSuccess(N, bootNow);
     }
@@ -1054,6 +1064,15 @@ public class RetryService extends Service {
      *  ③ 以上都不成立才看超时（started>0 && now-started>=150s → g4HandleFailure 超时）；Shizuku 未 ready 且无本地 ACT_DONE → 保持 WAIT_SHIZUKU/inFlight，不判超时。
      */
     private int recoverG4InFlight(int N, String bootBefore) {
+        String target = Tune.deviceTarget();
+        if (target.isEmpty()) {
+            log("[g4][恢复] 未识别机型：未内置整链 payload，可用自选 boot.img 自动适配（仅静态）；g4 不执行恢复");
+            prefs.setInFlight(false);
+            prefs.setRetryActive(false);
+            setState(Tune.ST_ERROR);
+            return R_STOP;
+        }
+        final String probeName = Tune.g4ProbeOut(target);
         String lb = readBootIdLocal();
         log("[g4][恢复] 发现未决 g4 attempt " + N + "（boot=" + Tune.shortBoot(bootBefore) + "，local boot_id=" + (lb.isEmpty() ? "?" : lb) + "）");
         if (!lb.isEmpty() && !bootBefore.isEmpty() && !lb.equals(bootBefore)) {
@@ -1068,14 +1087,14 @@ public class RetryService extends Service {
         if (ShizukuShell.ready()) {
             String out = "";
             try {
-                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/probe156.out 2>/dev/null", 20);
+                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/" + probeName + " 2>/dev/null", 20);
                 out = pr == null || pr.out == null ? "" : pr.out;
             } catch (Throwable ignored) {}
             if (out.contains("all done")) {
                 boolean ka = out.contains("ka=0"), ir = out.contains("ir=0"), mg = out.contains("mg=0");
                 if (ka && ir && mg) {
                     if (sameLocalBoot(bootBefore)) {
-                        log("[g4] 恢复：probe156.out 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
+                        log("[g4] 恢复：" + probeName + " 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
                         return g4ResumeAfterExploit(N, bootBefore);
                     }
                 } else {
@@ -1105,7 +1124,7 @@ public class RetryService extends Service {
             // 每轮先看本地激活日志（不依赖 Shizuku）
             if (g4LocalActLogDone(N, bootBefore, mode)) return R_STOP;
             try {
-                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/probe156.out 2>/dev/null", 20);
+                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/" + probeName + " 2>/dev/null", 20);
                 String out = pr.out == null ? "" : pr.out;
                 if (out.contains("all done")) {
                     boolean ka = out.contains("ka=0"), ir = out.contains("ir=0"), mg = out.contains("mg=0");
@@ -1114,14 +1133,14 @@ public class RetryService extends Service {
                         return g4HandleFailure(N, bootBefore, "all done 但 ka/ir/mg 校验未通过（ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "）");
                     }
                     if (sameLocalBoot(bootBefore)) {
-                        log("[g4] 恢复：probe156.out 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
+                        log("[g4] 恢复：" + probeName + " 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
                         return g4ResumeAfterExploit(N, bootBefore);
                     }
                 }
             } catch (Throwable ignored) {}
             sleepQuiet(2500);
         }
-        return g4HandleFailure(N, bootBefore, "恢复等待超时（150s 内 probe156.out 未出现 all done）");
+        return g4HandleFailure(N, bootBefore, "恢复等待超时（150s 内 " + probeName + " 未出现 all done）");
     }
 
     /**
