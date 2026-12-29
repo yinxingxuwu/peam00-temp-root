@@ -326,6 +326,38 @@ public final class AutoTarget {
         }
         put(r, "fair_sched_class", fairSched);
 
+        // ---- builtin_trusted_keys via restrict_link_by_builtin_trusted (guard bpfread 读 H 用) ----
+        // 反汇编 restrict_link_by_builtin_trusted：找 `adrp xN, #page`，随后 ≤6 条内找同一基址寄存器 xN 的 `ldr xM, [xN, #imm]`；
+        // target = page + imm（无符号 64 位）；找到唯一 target 才采用；找不到 / 多个不同 target → null（进 unknown 不猜）。
+        Long btk = null;
+        List<A64.Ins> bIns = dis(d, base, syms, "restrict_link_by_builtin_trusted", 0x80);
+        Pattern pLdrBtk = Pattern.compile("x\\d+\\s*,\\s*\\[(x\\d+)\\s*,\\s*#(0x[0-9a-fA-F]+|[0-9]+)\\]");
+        ArrayList<Long> btkCands = new ArrayList<>();
+        for (int idx = 0; idx < bIns.size(); idx++) {
+            A64.Ins i = bIns.get(idx);
+            if (!"adrp".equals(i.mn)) continue;
+            Matcher m = P_ADRP.matcher(i.op);
+            if (!m.lookingAt()) continue;
+            String reg = m.group(1);
+            long page;
+            try { page = Long.parseUnsignedLong(m.group(2).substring(2), 16); } catch (Throwable t) { continue; }
+            int to = Math.min(bIns.size(), idx + 1 + 6);
+            for (int q = idx + 1; q < to; q++) {
+                A64.Ins j = bIns.get(q);
+                if (!"ldr".equals(j.mn)) continue;
+                Matcher mm = pLdrBtk.matcher(j.op);
+                if (!mm.lookingAt()) continue;
+                if (!reg.equals(mm.group(1))) continue;
+                String immS = mm.group(2);
+                long imm;
+                try { imm = (immS.startsWith("0x") || immS.startsWith("0X")) ? Long.parseUnsignedLong(immS.substring(2), 16) : Long.parseLong(immS); } catch (Throwable t) { continue; }
+                long target = page + imm;
+                if (!btkCands.contains(target)) btkCands.add(target);
+            }
+        }
+        if (btkCands.size() == 1) btk = btkCands.get(0);
+        put(r, "builtin_trusted_keys", btk);
+
         // ---- text symbols (offsets from image base) ----
         String[][] textSyms = {
                 {"do_ip_setsockopt", "do_ip_setsockopt"},
@@ -364,7 +396,7 @@ public final class AutoTarget {
                 {"COPY_FROM_USER_OFF", "copy_from_user"}, {"SCHED_SETSCHEDULER_OFF", "sched_setscheduler"},
                 {"OPLUS_ROOT_CHECK_OFF", "oplus_root_check"},
                 {"RT_MUTEX_ADJUST_PRIO_CHAIN_OFF", "rt_mutex_adjust_prio_chain"},
-                {"ENQUEUE_TASK_FAIR_OFF", "enqueue_task_fair"}, {"COMMIT_CREDS_OFF", "commit_creds"},
+                {"ENQUEUE_TASK_FAIR_OFF", "enqueue_task_fair"}, {"BUILTIN_TRUSTED_KEYS_OFF", "builtin_trusted_keys"}, {"COMMIT_CREDS_OFF", "commit_creds"},
                 {"PREPARE_KERNEL_CRED_OFF", "prepare_kernel_cred"}, {"SELINUX_INIT_OFF", "selinux_init"},
         };
         for (String[] p : offs) emit(sb, r, p[0], p[1], false);

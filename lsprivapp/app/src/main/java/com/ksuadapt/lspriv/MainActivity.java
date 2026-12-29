@@ -1099,7 +1099,7 @@ public class MainActivity extends Activity {
             final String json = com.ksuadapt.lspriv.autoport.AutoTarget.toJson(r);
             final String hdr = com.ksuadapt.lspriv.autoport.AutoTarget.toHeader(r, release);
             long ms = System.currentTimeMillis() - t0;
-            EventLog.append(this, "[autoport] release=" + release + " syms=" + ks.numSyms + " derived=" + r.derived.size() + "/33 unknown=" + r.unknown.size() + " image_base=" + autoportHex(r.derived.get("image_base")) + " stext=" + autoportHex(r.derived.get("stext")) + " 用时 " + ms + "ms；" + deviceRecognitionText()
+            EventLog.append(this, "[autoport] release=" + release + " syms=" + ks.numSyms + " derived=" + r.derived.size() + "/34 unknown=" + r.unknown.size() + " image_base=" + autoportHex(r.derived.get("image_base")) + " stext=" + autoportHex(r.derived.get("stext")) + " 用时 " + ms + "ms；" + deviceRecognitionText()
                     + (r.unknown.isEmpty() ? "" : "；仅静态部分适配，缺 " + r.unknown.size() + " 项核心数据符号，无法自动生成可运行 payload"));
             if (!r.unknown.isEmpty()) EventLog.append(this, "[autoport] 无法推导: " + r.unknown);
             File dir = new File(getFilesDir(), "autoport");
@@ -1117,18 +1117,18 @@ public class MainActivity extends Activity {
             msg.append(deviceRecognitionText()).append("\n\n");
             msg.append("release: ").append(release).append("\n");
             msg.append("符号数: ").append(ks.numSyms).append("\n");
-            msg.append("derived: ").append(r.derived.size()).append("/33    unknown: ").append(r.unknown.size()).append("\n");
+            msg.append("derived: ").append(r.derived.size()).append("/34    unknown: ").append(r.unknown.size()).append("\n");
             msg.append("image_base: ").append(ib).append("\n");
             msg.append("stext: ").append(stx).append("\n");
             if (r.unknown.isEmpty()) {
-                msg.append("是否可生成: 是（静态推导 33/33；已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h）\n");
+                msg.append("是否可生成: 是（静态推导 34/34；已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h）\n");
             } else {
                 msg.append("是否可生成: 仅可生成静态 target 文件（已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h），无法自动生成可运行 payload\n");
                 msg.append("提示: 仅静态部分适配，缺 ").append(r.unknown.size()).append(" 项核心数据符号，无法自动生成可运行 payload\n");
             }
             if (!r.unknown.isEmpty()) msg.append("unknown 列表: ").append(r.unknown).append("\n");
             if (g4note != null) msg.append("\n").append(g4note).append("\n");
-            msg.append("\n说明：PEAM00/PEAT00 = 已内置完整 payload、实测通过（PEAT00 为社区真机）；PDYT20（A72）= 借用 PEAT00 payload（社区适配，未实测）；PECT30（A53）等 autoport 推导 33/33 = 仅静态适配，整链未验证、缺专属 LKM，不能直接 root；A9 22/33（缺数据符号）；Reno3 22/33（unknown 11）= 仅静态部分适配，缺核心数据符号，不能当可 root；4.9/4.19 拒绝。");
+            msg.append("\n说明：PEAM00/PEAT00 = 已内置完整 payload、实测通过（PEAT00 为社区真机）；PDYT20（A72）= 借用 PEAT00 payload（社区适配，未实测）；PECT30（A53）等 autoport 推导 34/34 = 仅静态适配，整链未验证、缺专属 LKM，不能直接 root；A9 23/34（缺数据符号）；Reno3 23/34（unknown 11）= 仅静态部分适配，缺核心数据符号，不能当可 root；4.9/4.19 拒绝。");
             final String fmsg = msg.toString();
             h.post(() -> {
                 try {

@@ -1,7 +1,7 @@
 APK: build/out/tideroot_1.0.apk (byte-identical copy of lsprivapp_1.0.apk)
 size: 6453309
-md5: d5c867de3ba0244015e40ada452a659a
-sha256: 125cbfe2210354043e6626a2b6b90afd15b6136eed8177188f7098905de23b1e
+md5: 799f5a53effbdc2c0b1f6cf41fc517ed
+sha256: d288246d0234b5cf6c23c906d27c067d8862035d2ff282f56ba810f36ef7d961
 lsprivapp_1.0.apk identical: True
 OK   assets/lsprivilege size=3088904 md5=346a319180c7efe2a6fcc187c5ef8f8e
 OK   assets/lsprivilege_legacy size=3089160 md5=6fa1112062ebbac034847a5a353c11fa
@@ -29,5 +29,10 @@ OK   assets/libselfattr.so size=7896 md5=66af688711ea057fd955a42b6c96bd99
 OK   assets/bpfread_wrapper.sh size=9064 md5=58cdc6f344888cd3d8f20edd081917eb
 ALL_ASSETS_OK
 entries: 30 | assets: 24
-any manager/sukisu/kairos assets: []
-dex strings: 25/25 missing=[]
+dex strings: 28/30 missing=['Reno3 22/33', '目标：']
+old 静态推导 33/33 in dex: False
+old PECT30（A53）等 autoport 推导 33/33 in dex: False
+old A9 22/33 in dex: False
+old Reno3 22/33 in dex: False
+old /33 unknown= in dex: False
+old /33    unknown:  in dex: False

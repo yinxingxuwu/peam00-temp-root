@@ -240,3 +240,11 @@ suki/               SukiSU-Nova 的 4.14 适配补丁（kernel/compat_414.c 等 
 - **g4-profile-autogen.json**：九字段齐（image_base/init_task/init_cred/selinux_state/copy_from_user/do_ipv6_setsockopt/task_real_cred/task_cred/fair_sched_class）时生成，6 个可选/诊断字段写 0；提示仍受 G4_ROUNDS 固定地址与专属 LKM 限制，不能自动运行；运行时仍只用内置 payload。
 - **PDYT20（OPPO A72）自动映射**：检测 PDYT20/OP4E21 → 自动复用 PEAT00 payload（g4_peat00/ 7 文件）；显示真实机型 PDYT20/A72，注明“借用 PEAT00 payload（社区适配，未实测）”。来源为他人改版旧 RootApp 的 pdyt20.json（verified=false；该 APK 仅加 PDYT20 映射 + 内置 SukiSU 管理器；无 A53/A9 专用 payload/设备项——A53 33/33、A9 22/33 只是 autoport 静态可推，不能当已 root 支持）。
 - **v2.5 APK**：md5 `d5c867de3ba0244015e40ada452a659a`，6,453,309 B；dist/Release 同步更新。
+
+
+## TideRoot v2.6 · autoport 34 项（新增 builtin_trusted_keys 自动推导）
+
+- autoport 新增 `builtin_trusted_keys` 推导：反汇编 `restrict_link_by_builtin_trusted`，`adrp+ldr` 取 `page+imm`，唯一候选才采用（不猜）。PEAM00=`0xffffff800b11dec0`、A53=`0xffffff800b150df0`、A72=`0xffffff800b11dec0`（Reno3=`0xffffff800a74eac8`、A9=`0xffffff800a0100d0`）。
+- 推导项 33→34：PEAM00/A53/A72 34/34；Reno3/A9 23/34（unknown 11 不变：task_comm/task_real_cred/task_cred/init_task/init_cred/selinux_state/sys_call_table/mntns_ops/proc_mounts_ops/proc_mountinfo_ops/proc_mountstats_ops）。
+- target-autogen.json/.h 含 `builtin_trusted_keys`（h 里 `BUILTIN_TRUSTED_KEYS_OFF`）；9 字段 g4-profile-autogen 逻辑不变；运行时仍只用内置 payload（PEAM00/PEAT00；PDYT20 借用 PEAT00 未实测），自选 boot 仍静态、不替换运行时 profile。
+- **v2.6 APK**：md5 `799f5a53effbdc2c0b1f6cf41fc517ed`，6,453,309 B；dist/Release 同步更新。
