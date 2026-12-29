@@ -973,7 +973,7 @@ public class RetryService extends Service {
         }
         final String probeName = Tune.g4ProbeOut(target);
         final String launchScript = Tune.g4LaunchScript(target);
-        log("[g4] 开始：旧 g4 快速方案（profile=" + target + "，短窗口，运行 payload=内置 " + target + "；自选 boot.img 的 target-autogen 仅静态、不参与运行）");
+        log("[g4] 开始：旧 g4 快速方案（profile=" + target + "，短窗口，运行 payload=" + Tune.runtimePayloadNote(target) + "；自选 boot.img 的 target-autogen 仅静态、不参与运行）");
         // 安全期：防黑屏（与策略/激活方式无关）
         if (prefs.antiBlackoutSaved()) restoreAntiBlackout();
         if (prefs.antiBlackout()) applyAntiBlackout();

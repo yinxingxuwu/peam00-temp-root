@@ -242,7 +242,7 @@ public final class Deployer {
         }
         log(ctx, check.toString());
         if (!sizeOk) return false;
-        log(ctx, "[deploy-g4] 完成 " + ok + "/" + assets.length + " 全部校验通过（target=" + target + "，profile=" + Tune.g4ProfileName(target) + "，probe=" + Tune.g4ProbeOut(target) + "，运行 payload=内置 " + target + "）");
+        log(ctx, "[deploy-g4] 完成 " + ok + "/" + assets.length + " 全部校验通过（target=" + target + "，profile=" + Tune.g4ProfileName(target) + "，probe=" + Tune.g4ProbeOut(target) + "，运行 payload=" + Tune.runtimePayloadNote(target) + "）");
         return ok == assets.length;
     }
 

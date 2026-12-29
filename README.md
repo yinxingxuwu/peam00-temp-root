@@ -232,3 +232,11 @@ suki/               SukiSU-Nova 的 4.14 适配补丁（kernel/compat_414.c 等 
 - **自选 boot.img 自动适配（仅静态）**：设置卡新增“自选 boot.img 自动适配”，移植 rootapp 的 autoport（4.14.x，仅推导 32 项 target 常量），写 `autoport/target-autogen.json/.h` 并展示 derived/unknown、十六进制 image_base/stext；**不替换运行时 boot/profile，g4 运行仍用本机内置 payload；未知机型不会运行**。
 - **自动适配结果样本**：A53/PDYT20 32/32（仅静态、缺专属 LKM，不能直接 root）；A9 21/11；OPPO Reno3 5G（用户提供 `boot.img`，4.14.186+，syms 131854）**21/32、缺 11 项核心数据符号**（task_comm/cred offsets、init_task/init_cred/selinux_state、sys_call_table/mntns_ops/proc_* ops），只能静态部分分析，不能生成可运行 payload；reno 4.9/reno4 4.19 拒绝。
 - **v2.4 APK**：md5 `f90b094a8f00e8bd3917cf4bb8ca0792`，6,453,309 B；dist/Release 同步更新。详细限制见 `lsprivapp/README.md`。
+
+
+## TideRoot v2.5 · autoport 33 项（fair_sched_class 自动推导）+ PDYT20(A72) 借用 PEAT00 payload
+
+- **fair_sched_class 自动推导**：autoport 从 boot.img 的 rela 表找 `dequeue_task_fair` 槽并校验 `enqueue_task_fair/pick_next_task_fair/put_prev_task_fair` 邻域；Reno3/A9 有 vendor 副本时用 idle sched_class 邻域消歧。推导项 32→33：PEAM00/A53/A72 均 33/33；Reno3/A9 22/33（仍缺 11 个核心数据符号）。
+- **g4-profile-autogen.json**：九字段齐（image_base/init_task/init_cred/selinux_state/copy_from_user/do_ipv6_setsockopt/task_real_cred/task_cred/fair_sched_class）时生成，6 个可选/诊断字段写 0；提示仍受 G4_ROUNDS 固定地址与专属 LKM 限制，不能自动运行；运行时仍只用内置 payload。
+- **PDYT20（OPPO A72）自动映射**：检测 PDYT20/OP4E21 → 自动复用 PEAT00 payload（g4_peat00/ 7 文件）；显示真实机型 PDYT20/A72，注明“借用 PEAT00 payload（社区适配，未实测）”。来源为他人改版旧 RootApp 的 pdyt20.json（verified=false；该 APK 仅加 PDYT20 映射 + 内置 SukiSU 管理器；无 A53/A9 专用 payload/设备项——A53 33/33、A9 22/33 只是 autoport 静态可推，不能当已 root 支持）。
+- **v2.5 APK**：md5 `d5c867de3ba0244015e40ada452a659a`，6,453,309 B；dist/Release 同步更新。

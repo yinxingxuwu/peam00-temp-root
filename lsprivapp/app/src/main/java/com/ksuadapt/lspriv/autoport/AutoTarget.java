@@ -279,6 +279,53 @@ public final class AutoTarget {
         put(r, "proc_mountinfo_ops", pickFops(cfi, rel, "mountinfo_open", 0x60));
         put(r, "proc_mountstats_ops", pickFops(cfi, rel, "mountstats_open", 0x60));
 
+        // ---- fair_sched_class via dequeue_task_fair cfi reloc slot ----
+        // sched_class 结构中 enqueue_task_fair / dequeue_task_fair 相邻（dequeue 槽 = enqueue 槽 + 8）。
+        // 收集所有 rel 值为 dequeue_task_fair 的槽并逐个校验 rel.get(slot-8)==enqueue_task_fair（enq 符号缺失时接受）与可选 pick_next_task_fair=slot+0x20 / put_prev_task_fair=slot+0x28；
+        // 唯一通过 → 采用；多个通过（如 Reno3/A9：真 fair_sched_class 紧邻 idle_sched_class 簇 + vendor 的 fair 函数表副本）→ 用邻域含 idle 类函数指针（switched_to_idle / prio_changed_idle / pick_next_task_idle）消歧，恰一个命中才采用；
+        // 仍不唯一/校验不过 → null（进 unknown），不猜。
+        Long fairSched = null;
+        Long deq = syms.get("dequeue_task_fair");
+        Long enq = syms.get("enqueue_task_fair");
+        if (deq != null) {
+            Long pick = syms.get("pick_next_task_fair");
+            Long putPrev = syms.get("put_prev_task_fair");
+            ArrayList<Long> valid = new ArrayList<>();
+            for (Map.Entry<Long, Long> e : rel.entrySet()) {
+                if (!e.getValue().equals(deq)) continue;
+                long slot = e.getKey();
+                Long prev = rel.get(slot - 8);
+                boolean enqOk = (enq == null) || enq.equals(prev);
+                Long pickRel = rel.get(slot + 0x20);
+                boolean pickOk = (pick == null) || (pickRel != null && pickRel.equals(pick));
+                Long putPrevRel = rel.get(slot + 0x28);
+                boolean putOk = (putPrev == null) || (putPrevRel != null && putPrevRel.equals(putPrev));
+                if (enqOk && pickOk && putOk) valid.add(slot);
+            }
+            if (valid.size() == 1) {
+                fairSched = valid.get(0);
+            } else if (valid.size() > 1) {
+                // 邻域消歧：真 fair_sched_class 与 idle_sched_class 同属 sched_class 对象簇（slot±0x80 内有 idle 类函数指针）；
+                // vendor 的 fair 函数表副本不含 idle 邻域。
+                Long idleMark1 = syms.get("switched_to_idle");
+                Long idleMark2 = syms.get("prio_changed_idle");
+                Long idleMark3 = syms.get("pick_next_task_idle");
+                ArrayList<Long> adj = new ArrayList<>();
+                for (Long slotL : valid) {
+                    boolean hit = false;
+                    for (Map.Entry<Long, Long> e : rel.entrySet()) {
+                        long k = e.getKey();
+                        if (k < slotL - 0x80 || k > slotL + 0x80) continue;
+                        Long v = e.getValue();
+                        if ((idleMark1 != null && v.equals(idleMark1)) || (idleMark2 != null && v.equals(idleMark2)) || (idleMark3 != null && v.equals(idleMark3))) { hit = true; break; }
+                    }
+                    if (hit) adj.add(slotL);
+                }
+                if (adj.size() == 1) fairSched = adj.get(0);
+            }
+        }
+        put(r, "fair_sched_class", fairSched);
+
         // ---- text symbols (offsets from image base) ----
         String[][] textSyms = {
                 {"do_ip_setsockopt", "do_ip_setsockopt"},

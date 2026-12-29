@@ -207,23 +207,50 @@ public final class Tune {
     };
     public static final String[] G4_PEAT00_ASSETS_EXEC = {"g4k249_peat00", "bpfread_abs", "keyadd", "launch_probe151_peat00.sh"};
 
-    /**
-     * 机型识别（按 Build.MODEL / ro.product.model / fingerprint）：
-     *   PEAT00 → "peat00"（已内置完整 payload、社区真机实测通过）；
-     *   PEAM00 → "peam00"（已内置完整 payload、实测通过）；
-     *   未知   → ""（未内置整链 payload，可用自选 boot.img 自动适配（仅静态），g4 不硬跑）。
-     */
-    public static String deviceTarget() {
+    /** 机型识别原始串（Build.MODEL + ro.product.model + Build.FINGERPRINT，大写；deviceTarget/isPdyt20 共用）。 */
+    private static String deviceIdentityAll() {
         String model = "";
         try { if (android.os.Build.MODEL != null) model = android.os.Build.MODEL; } catch (Throwable ignored) {}
         String roModel = "";
         try { roModel = String.valueOf(System.getProperty("ro.product.model")); } catch (Throwable ignored) {}
         String fp = "";
         try { if (android.os.Build.FINGERPRINT != null) fp = android.os.Build.FINGERPRINT; } catch (Throwable ignored) {}
-        String all = (model + " " + roModel + " " + fp).toUpperCase(java.util.Locale.ROOT);
+        return (model + " " + roModel + " " + fp).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** 真实机型标签（不把 PDYT20 显示成 PEAT00）：Build.MODEL（取不到用 ro.product.model），空则 "未知"。 */
+    public static String deviceModelLabel() {
+        String m = "";
+        try { if (android.os.Build.MODEL != null) m = android.os.Build.MODEL.trim(); } catch (Throwable ignored) {}
+        if (m.isEmpty()) { try { m = String.valueOf(System.getProperty("ro.product.model")).trim(); } catch (Throwable ignored) {} }
+        return m.isEmpty() ? "未知" : m;
+    }
+
+    /** PDYT20（A72）：借用 PEAT00 payload（社区适配，未实测）。Build.MODEL / ro.product.model 含 PDYT20，或 fingerprint 含 PDYT20 / OP4E21。 */
+    public static boolean isPdyt20() {
+        String all = deviceIdentityAll();
+        return all.contains("PDYT20") || all.contains("OP4E21");
+    }
+
+    /**
+     * 机型 → g4 payload 目标：
+     *   PDYT20（A72，fingerprint 含 PDYT20/OP4E21）→ "peat00"（借用 PEAT00 payload，社区适配，未实测；复用 g4_peat00/）；
+     *   PEAT00 → "peat00"（已内置完整 payload、社区真机实测通过）；
+     *   PEAM00 → "peam00"（已内置完整 payload、实测通过）；
+     *   未知   → ""（未内置整链 payload，可用自选 boot.img 自动适配（仅静态），g4 不硬跑）。
+     */
+    public static String deviceTarget() {
+        String all = deviceIdentityAll();
+        if (all.contains("PDYT20") || all.contains("OP4E21")) return "peat00"; // PDYT20（A72）借用 PEAT00 payload（社区适配，未实测）
         if (all.contains("PEAT00")) return "peat00";
         if (all.contains("PEAM00")) return "peam00";
         return "";
+    }
+
+    /** 运行 payload 来源文案：PDYT20 → "PDYT20（A72）借用 PEAT00 payload（社区适配，未实测）"；PEAM00/PEAT00 → "内置 peam00/peat00"。 */
+    public static String runtimePayloadNote(String target) {
+        if (isPdyt20()) return "PDYT20（A72）借用 PEAT00 payload（社区适配，未实测）";
+        return "内置 " + target;
     }
 
     public static String targetLabel(String target) {

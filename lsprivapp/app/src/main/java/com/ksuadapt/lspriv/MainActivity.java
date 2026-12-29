@@ -553,7 +553,7 @@ public class MainActivity extends Activity {
             stTitle = "运行中"; stSummary = "第 " + n + "/" + max + " 次 · pick " + pick;
             stBg = C_BLUE_BG; stFg = C_BLUE_FG; stIcon = BadgeView.TYPE_CHECK;
         } else {
-            stTitle = "受支持"; stSummary = "配置已就绪 · 已匹配 " + matchLabel + " 配置 · 运行 payload=内置 " + target;
+            stTitle = "受支持"; stSummary = "配置已就绪 · 已匹配 " + matchLabel + " 配置 · 运行 payload=" + Tune.runtimePayloadNote(target);
             stBg = C_GREEN_BG; stFg = C_GREEN_FG; stIcon = BadgeView.TYPE_CHECK;
         }
         statusCard.setBackground(roundRect(stBg, 16));
@@ -873,10 +873,11 @@ public class MainActivity extends Activity {
         return m + "," + c + " · 2.00 GHz";
     }
 
-    /** 设备显示名：PEAM00 → OPPO Reno4 SE 5G；否则 MANUFACTURER + MODEL。 */
+    /** 设备显示名：PEAM00 → OPPO Reno4 SE 5G；PDYT20 → OPPO A72（PDYT20，借用 PEAT00 payload 未实测）；否则 MANUFACTURER + MODEL。 */
     private static String deviceDisplayName() {
         String model = Build.MODEL == null ? "" : Build.MODEL.trim();
         if ("PEAM00".equals(model)) return "OPPO Reno4 SE 5G";
+        if (Tune.isPdyt20()) return "OPPO A72（PDYT20）";
         String man = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
         String s = (man + " " + model).trim();
         return s.isEmpty() ? "—" : s;
@@ -1023,6 +1024,7 @@ public class MainActivity extends Activity {
     /** 当前机型识别一句话（autoport 页面/日志/结果弹窗共用）。 */
     private String deviceRecognitionText() {
         String t = Tune.deviceTarget();
+        if (Tune.isPdyt20()) return "当前机型：PDYT20（A72）借用 PEAT00 payload（社区适配，未实测）";
         if ("peat00".equals(t)) return "当前机型：PEAT00（已内置完整 payload、实测通过（社区真机））";
         if ("peam00".equals(t)) return "当前机型：PEAM00（已内置完整 payload、实测通过）";
         return "当前机型：未知（未内置整链 payload，可用自选 boot.img 自动适配（仅静态））";
@@ -1088,7 +1090,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {}
             com.ksuadapt.lspriv.autoport.AutoTarget.Result r = com.ksuadapt.lspriv.autoport.AutoTarget.derive(img, ks, release);
             if (!r.supported) {
-                final String umsg = "注意：自选 boot.img 仅做静态推导并保存 target-autogen；实际运行仍用本机内置 payload（PEAM00/PEAT00）。未知机型不会运行；不会把你选的 boot 当成运行时 boot/profile。\n\n"
+                final String umsg = "注意：自选 boot.img 仅做静态推导并保存 target-autogen；实际运行仍用本机内置 payload（PEAM00/PEAT00；PDYT20 借用 PEAT00 payload，社区适配，未实测）。未知机型不会运行；不会把你选的 boot 当成运行时 boot/profile。\n\n"
                         + com.ksuadapt.lspriv.autoport.AutoTarget.unsupportedMessage(release) + "\n\n内核 release: " + release + "\n\n未生成 target 文件。\n\n" + deviceRecognitionText();
                 EventLog.append(this, "[autoport] 不支持的 release=" + release + "（仅支持 4.14 内核）；" + deviceRecognitionText());
                 h.post(() -> { try { new AlertDialog.Builder(this).setTitle("不支持的机型").setMessage(umsg).setPositiveButton("关闭", null).show(); } catch (Throwable ignored) {} });
@@ -1097,7 +1099,7 @@ public class MainActivity extends Activity {
             final String json = com.ksuadapt.lspriv.autoport.AutoTarget.toJson(r);
             final String hdr = com.ksuadapt.lspriv.autoport.AutoTarget.toHeader(r, release);
             long ms = System.currentTimeMillis() - t0;
-            EventLog.append(this, "[autoport] release=" + release + " syms=" + ks.numSyms + " derived=" + r.derived.size() + "/32 unknown=" + r.unknown.size() + " image_base=" + autoportHex(r.derived.get("image_base")) + " stext=" + autoportHex(r.derived.get("stext")) + " 用时 " + ms + "ms；" + deviceRecognitionText()
+            EventLog.append(this, "[autoport] release=" + release + " syms=" + ks.numSyms + " derived=" + r.derived.size() + "/33 unknown=" + r.unknown.size() + " image_base=" + autoportHex(r.derived.get("image_base")) + " stext=" + autoportHex(r.derived.get("stext")) + " 用时 " + ms + "ms；" + deviceRecognitionText()
                     + (r.unknown.isEmpty() ? "" : "；仅静态部分适配，缺 " + r.unknown.size() + " 项核心数据符号，无法自动生成可运行 payload"));
             if (!r.unknown.isEmpty()) EventLog.append(this, "[autoport] 无法推导: " + r.unknown);
             File dir = new File(getFilesDir(), "autoport");
@@ -1111,22 +1113,22 @@ public class MainActivity extends Activity {
             String ib = autoportHex(r.derived.get("image_base"));
             String stx = autoportHex(r.derived.get("stext"));
             StringBuilder msg = new StringBuilder();
-            msg.append("注意：自选 boot.img 仅做静态推导并保存 target-autogen；实际运行仍用本机内置 payload（PEAM00/PEAT00）。未知机型不会运行；不会把你选的 boot 当成运行时 boot/profile。\n\n");
+            msg.append("注意：自选 boot.img 仅做静态推导并保存 target-autogen；实际运行仍用本机内置 payload（PEAM00/PEAT00；PDYT20 借用 PEAT00 payload，社区适配，未实测）。未知机型不会运行；不会把你选的 boot 当成运行时 boot/profile。\n\n");
             msg.append(deviceRecognitionText()).append("\n\n");
             msg.append("release: ").append(release).append("\n");
             msg.append("符号数: ").append(ks.numSyms).append("\n");
-            msg.append("derived: ").append(r.derived.size()).append("/32    unknown: ").append(r.unknown.size()).append("\n");
+            msg.append("derived: ").append(r.derived.size()).append("/33    unknown: ").append(r.unknown.size()).append("\n");
             msg.append("image_base: ").append(ib).append("\n");
             msg.append("stext: ").append(stx).append("\n");
             if (r.unknown.isEmpty()) {
-                msg.append("是否可生成: 是（静态推导 32/32；已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h）\n");
+                msg.append("是否可生成: 是（静态推导 33/33；已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h）\n");
             } else {
                 msg.append("是否可生成: 仅可生成静态 target 文件（已写入 App 私有 autoport/target-autogen.json 与 target-autogen.h），无法自动生成可运行 payload\n");
                 msg.append("提示: 仅静态部分适配，缺 ").append(r.unknown.size()).append(" 项核心数据符号，无法自动生成可运行 payload\n");
             }
             if (!r.unknown.isEmpty()) msg.append("unknown 列表: ").append(r.unknown).append("\n");
             if (g4note != null) msg.append("\n").append(g4note).append("\n");
-            msg.append("\n说明：PEAM00/PEAT00 = 已内置完整 payload、实测通过（PEAT00 为社区真机）；autoport 推导结果（PECT30/PDYT20 等 32/32）= 仅静态适配，整链未验证、缺专属 LKM，不能直接 root；A9 21/11 缺数据符号；Reno3 21/32 = 仅静态部分适配，缺核心数据符号，不能当可 root；4.9/4.19 拒绝。");
+            msg.append("\n说明：PEAM00/PEAT00 = 已内置完整 payload、实测通过（PEAT00 为社区真机）；PDYT20（A72）= 借用 PEAT00 payload（社区适配，未实测）；PECT30（A53）等 autoport 推导 33/33 = 仅静态适配，整链未验证、缺专属 LKM，不能直接 root；A9 22/33（缺数据符号）；Reno3 22/33（unknown 11）= 仅静态部分适配，缺核心数据符号，不能当可 root；4.9/4.19 拒绝。");
             final String fmsg = msg.toString();
             h.post(() -> {
                 try {
@@ -1175,11 +1177,12 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * 可选加分：若 AutoTarget 结果含 g4 profile 八字段（image_base/init_task/init_cred/selinux_state/copy_from_user/do_ipv6_setsockopt/task_real_cred/task_cred）
-     * → 生成 App 私有 autoport/g4-profile-autogen.json；缺项进 unknown 不猜（不生成）。即使八字段齐全仍缺 fair_sched_class、oracle/oracle2/oracle3、cpu_pct/cpu_pct_m、paranoid_tbl，不能自动跑 g4。
+     * 自动适配结果 → g4 profile：九字段（image_base/init_task/init_cred/selinux_state/copy_from_user/do_ipv6_setsockopt/task_real_cred/task_cred/fair_sched_class）全齐才生成 g4-profile-autogen.json；
+     * 缺任何一项进 unknown 不猜（不生成）；其余 6 项可选/诊断字段（oracle/oracle2/oracle3/cpu_pct/cpu_pct_m/paranoid_tbl）默认 g4 主流程不用 → 未推导写 0；
+     * 整链仍受 G4_ROUNDS 固定地址与专属 LKM 限制，不能自动运行（仅静态）。
      */
     private String writeG4ProfileAutogen(File dir, com.ksuadapt.lspriv.autoport.AutoTarget.Result r) {
-        String[] keys = {"image_base", "init_task", "init_cred", "selinux_state", "copy_from_user", "do_ipv6_setsockopt", "task_real_cred", "task_cred"};
+        String[] keys = {"image_base", "init_task", "init_cred", "selinux_state", "copy_from_user", "do_ipv6_setsockopt", "task_real_cred", "task_cred", "fair_sched_class"};
         java.util.List<String> miss = new java.util.ArrayList<>();
         StringBuilder sb = new StringBuilder("{\n");
         try {
@@ -1200,13 +1203,18 @@ public class MainActivity extends Activity {
                 written++;
             }
             if (!miss.isEmpty()) {
-                EventLog.append(this, "[autoport] g4 profile 八字段缺: " + miss + "（不猜，不生成 g4-profile-autogen.json）");
+                EventLog.append(this, "[autoport] g4 profile 九字段缺: " + miss + "（不猜，不生成 g4-profile-autogen.json）");
                 return "g4-profile-autogen: 未生成（仅静态部分适配，缺 " + miss.size() + " 项字段：" + miss + "；缺项不猜，无法自动生成可运行 payload）";
+            }
+            // 其余 6 项可选/诊断字段默认 g4 主流程不用：未推导 = 写 0（不猜）
+            String[] optKeys = {"oracle", "oracle2", "oracle3", "cpu_pct", "cpu_pct_m", "paranoid_tbl"};
+            for (String k : optKeys) {
+                sb.append(",\n \"").append(k).append("\": \"0x0\"");
             }
             sb.append("\n}\n");
             File f = new File(dir, "g4-profile-autogen.json");
             try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
-            return "g4-profile-autogen.json 已生成（八字段齐全）；仍缺 fair_sched_class/oracle/oracle2/oracle3/cpu_pct/cpu_pct_m/paranoid_tbl 等，不能自动跑 g4";
+            return "g4-profile-autogen.json 已生成（9 字段齐全）；6 项可选/诊断字段未推导=0（oracle/oracle2/oracle3/cpu_pct/cpu_pct_m/paranoid_tbl）；整链仍受 G4_ROUNDS 固定地址与专属 LKM 限制，不能自动运行";
         } catch (Throwable t) {
             return "g4-profile-autogen: 生成失败 " + t;
         }
