@@ -1,25 +1,26 @@
 APK: build/out/tideroot_1.0.apk (byte-identical copy of lsprivapp_1.0.apk)
-size: 4670791
-md5: e138aae46a5c7d2da150ff90becb9853
-sha256: 14040a6176375e0c618674d9816e255fb8533d66fa303bdd4b8832a8e01e5ba2
+size: 4904465
+md5: 31d06107c5cff8b4ed965c7a3de9bde2
+sha256: ea2c2fdc5e0ec16183749669b1e37dddffd540bd4a06f93ecf6c1d940034bb7f
 lsprivapp_1.0.apk identical: True
-== lspriv assets (7) ==
-OK   lspriv assets/lsprivilege size=3088904 md5=346a319180c7efe2a6fcc187c5ef8f8e
-OK   lspriv assets/lsprivilege_legacy size=3089160 md5=6fa1112062ebbac034847a5a353c11fa
-OK   lspriv assets/profile.bin size=1927 md5=7dc08d8600dac030c95a3b3c8d959e3c
-OK   lspriv assets/bpfread_abs size=9608 md5=77bc990ecb62613f4d7c6c816d3b67ce
-OK   lspriv assets/keyadd size=9272 md5=010622c522a31aee68a35ce9a74f7953
-OK   lspriv assets/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
-OK   lspriv assets/kernelsu22v-signed.ko size=5129069 md5=64d04ebdf2fdad7783acbc01a271ff83
-== g4 assets (7) ==
-OK   g4 assets/g4/g4k250 size=184232 md5=65cbf38cb8deaa0d137b71fef89ade6e
-OK   g4 assets/g4/launch_probe156.sh size=2001 md5=cd022bed59a471fa5432d1f585bdb6e1
-OK   g4 assets/g4/profile-peam00.json size=577 md5=9fb95c164082d6a9eb4b70795fafff9a
-OK   g4 assets/g4/bpfread_abs size=9608 md5=77bc990ecb62613f4d7c6c816d3b67ce
-OK   g4 assets/g4/keyadd size=9272 md5=010622c522a31aee68a35ce9a74f7953
-OK   g4 assets/g4/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
-OK   g4 assets/g4/kernelsu22v-signed.ko size=5129069 md5=64d04ebdf2fdad7783acbc01a271ff83
+OK   assets/lsprivilege size=3088904 md5=346a319180c7efe2a6fcc187c5ef8f8e
+OK   assets/lsprivilege_legacy size=3089160 md5=6fa1112062ebbac034847a5a353c11fa
+OK   assets/profile.bin size=1927 md5=7dc08d8600dac030c95a3b3c8d959e3c
+OK   assets/bpfread_abs size=9608 md5=77bc990ecb62613f4d7c6c816d3b67ce
+OK   assets/keyadd size=9272 md5=010622c522a31aee68a35ce9a74f7953
+OK   assets/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
+OK   assets/kernelsu22v-signed.ko size=5129069 md5=64d04ebdf2fdad7783acbc01a271ff83
+OK   assets/g4/g4k250 size=184232 md5=65cbf38cb8deaa0d137b71fef89ade6e
+OK   assets/g4/launch_probe156.sh size=2085 md5=105cf76f2b7722f224aac3ab0306d271
+OK   assets/g4/profile-peam00.json size=577 md5=9fb95c164082d6a9eb4b70795fafff9a
+OK   assets/g4/bpfread_abs size=9608 md5=77bc990ecb62613f4d7c6c816d3b67ce
+OK   assets/g4/keyadd size=9272 md5=010622c522a31aee68a35ce9a74f7953
+OK   assets/g4/test_cert.der size=1305 md5=53453d68b61dba9c8f618e48c5fc4c6e
+OK   assets/g4/kernelsu22v-signed.ko size=5129069 md5=64d04ebdf2fdad7783acbc01a271ff83
+OK   assets/policy_perm size=919431 md5=942fca27b6e4351256f999bc1a4a2139
+OK   assets/libselfattr.so size=7896 md5=66af688711ea057fd955a42b6c96bd99
+OK   assets/bpfread_wrapper.sh size=9064 md5=58cdc6f344888cd3d8f20edd081917eb
 ALL_ASSETS_OK
-entries: 20 | assets: 14 | g4: 7
-dex strings: 37/37 missing=[]
-old strings still in dex: []
+entries: 23
+dex strings: 25/25 missing=[]
+old copy strings still in dex: []

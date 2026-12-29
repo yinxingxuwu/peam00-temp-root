@@ -36,7 +36,7 @@ public class BootReceiver extends BroadcastReceiver {
                 }
             }
             boolean stale = Tune.ST_DONE.equals(st) || Tune.ST_ACT_FAILED.equals(st)
-                    || Tune.ST_GAVE_UP.equals(st) || Tune.ST_STOPPED.equals(st);
+                    || Tune.ST_GAVE_UP.equals(st) || Tune.ST_STOPPED.equals(st) || Tune.ST_NO_ACTIVATE.equals(st);
             if (stale) {
                 p.resetAfterBoot();
                 EventLog.append(context, "[boot] BOOT_COMPLETED，retryActive=false，上次会话状态 " + st

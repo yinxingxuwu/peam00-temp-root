@@ -82,11 +82,12 @@ public class MainActivity extends Activity {
     private TextView tvStatusTitle, tvStatusSummary;
     private BadgeView badge;
     private TextView tvDeviceVal, tvSocVal, tvKernelVal;
-    private Switch swAuto;
+    private Switch swAuto, swAntiBlack;
     private TextView tvShizukuStatus;
     private TextView tvMgrSummary;
     private TextView tvCpuValue;
     private TextView tvStrategyValue;
+    private TextView tvActModeValue;
     private volatile boolean mgrChecking = false;
     private long lastMgrCheckMs = 0;
     private String mgrSummary = null;
@@ -95,7 +96,7 @@ public class MainActivity extends Activity {
 
     // 运行详情对话框（默认收起，不在主屏）
     private AlertDialog logDialog;
-    private TextView tvAdvState, tvAdvAttempt, tvAdvPick, tvAdvBoot, tvAdvConfig, tvLog;
+    private TextView tvAdvState, tvAdvAttempt, tvAdvPick, tvAdvBoot, tvAdvConfig, tvAdvConfirm, tvLog;
     private ScrollView logScroll;
     private int lastLogHash = 0;
 
@@ -251,11 +252,11 @@ public class MainActivity extends Activity {
         setLp.topMargin = dp(12);
         col.addView(setCard, setLp);
 
-        // 根管理器 ›（打开 SukiSU 管理器；副标题动态显示检测结果）
+        // 根管理器 ›（通用：SukiSU-Nova/KernelSU/KernelSU Next/Magisk/APatch/Kitsune；副标题动态显示检测结果）
         TextView arrowMgr = makeArrow();
         LinearLayout rowMgr = addSettingRow(setCard, "根管理器", "自动（推荐）", arrowMgr);
         tvMgrSummary = (TextView) rowMgr.getTag(); // addSettingRow 把副标题 TextView 存进 tag
-        rowMgr.setOnClickListener(v -> openSukiSUManager());
+        rowMgr.setOnClickListener(v -> openRootManager());
 
         // CPU 核心组 ›（预设单选：main/consumer；下一发生效）
         tvCpuValue = new TextView(this);
@@ -287,6 +288,21 @@ public class MainActivity extends Activity {
         LinearLayout rowStrat = addSettingRow(setCard, "执行策略", null, stratRight);
         rowStrat.setOnClickListener(v -> showStrategyPicker());
 
+        // 激活方式 ›（标准 zygote / 软重启 ksud soft-reboot / 不执行任何激活操作（只跑 exploit）；下一发生效）
+        tvActModeValue = new TextView(this);
+        tvActModeValue.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tvActModeValue.setTextColor(C_TEXT_SUMMARY);
+        LinearLayout actRight = new LinearLayout(this);
+        actRight.setOrientation(LinearLayout.HORIZONTAL);
+        actRight.setGravity(Gravity.CENTER_VERTICAL);
+        actRight.addView(tvActModeValue);
+        TextView actArrow = makeArrow();
+        LinearLayout.LayoutParams aalp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aalp.leftMargin = dp(4);
+        actRight.addView(actArrow, aalp);
+        LinearLayout rowAct = addSettingRow(setCard, "激活方式", null, actRight);
+        rowAct.setOnClickListener(v -> showActivationPicker());
+
         // 自动重试 —— Switch 绑定 retryActive（开=开始/继续，关=停止）
         swAuto = makeSwitch(false, true);
         LinearLayout rowAuto = addSettingRow(setCard, "自动重试", "失败后自动重启并接续", swAuto);
@@ -298,6 +314,16 @@ public class MainActivity extends Activity {
             } else {
                 if (prefs.retryActive()) onStopClick();
             }
+        });
+
+        // 防黑屏 —— Switch 绑定 antiBlackout（默认开；开始前拉长息屏/插电常亮/临时禁锁屏，结束后恢复）
+        swAntiBlack = makeSwitch(true, true);
+        LinearLayout rowAnti = addSettingRow(setCard, "防黑屏", "开始前拉长息屏/插电常亮/临时禁锁屏，结束后恢复", swAntiBlack);
+        rowAnti.setOnClickListener(v -> swAntiBlack.toggle());
+        swAntiBlack.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (suppressSwitch) return;
+            prefs.setAntiBlackout(isChecked);
+            EventLog.append(this, "[ui] 防黑屏 " + (isChecked ? "已开启" : "已关闭") + "（下一 attempt 起生效；已应用的原值在结束时/下次连接时恢复）");
         });
 
         // 通过 Shizuku 执行 —— 真实可点的状态行：右侧动态显示 Shizuku 状态，点击走 handleShizukuRow()
@@ -498,6 +524,9 @@ public class MainActivity extends Activity {
         if (Tune.ST_DONE.equals(state) && !active) {
             stTitle = "已激活"; stSummary = "KernelSU + LSPosed";
             stBg = C_GREEN_BG; stFg = C_GREEN_FG; stIcon = BadgeView.TYPE_CHECK;
+        } else if (Tune.ST_NO_ACTIVATE.equals(state) && !active) {
+            stTitle = "已加载 KernelSU"; stSummary = "未执行激活操作（LSPosed 未加载）";
+            stBg = C_GREEN_BG; stFg = C_GREEN_FG; stIcon = BadgeView.TYPE_CHECK;
         } else if (Tune.ST_ERROR.equals(state) || Tune.ST_ACT_FAILED.equals(state) || Tune.ST_GAVE_UP.equals(state)) {
             stTitle = "需要处理"; stSummary = "点开运行详情看日志";
             stBg = C_RED_BG; stFg = C_RED_FG; stIcon = BadgeView.TYPE_WARN;
@@ -545,13 +574,15 @@ public class MainActivity extends Activity {
         // ---- CPU 核心组当前选择（只读 Prefs，不调 shell；下一发生效） ----
         if (tvCpuValue != null) tvCpuValue.setText(cpuPairText());
         if (tvStrategyValue != null) tvStrategyValue.setText(strategyValueLabel());
+        if (tvActModeValue != null) tvActModeValue.setText(activationValueLabel());
 
         // ---- 根管理器副标题（本地安装检测 + 节流的 Shizuku 检测；窗口期绝不调 shell） ----
         refreshManagerSummary(ping, auth);
 
-        // ---- 自动重试开关 ----
+        // ---- 自动重试开关 / 防黑屏开关 ----
         suppressSwitch = true;
         swAuto.setChecked(active);
+        if (swAntiBlack != null) swAntiBlack.setChecked(prefs.antiBlackout());
         suppressSwitch = false;
 
         // ---- 底部按钮 ----
@@ -623,6 +654,18 @@ public class MainActivity extends Activity {
             String mk = matchKernelProfile(k);
             tvAdvConfig.setText(mk != null ? ("配置：已匹配 " + mk + "+ 配置（" + KERNEL_PROFILE_MAP.get(mk) + "）") : ("配置：未适配（当前内核 " + k + " 没有对应配置）"));
         }
+        if (tvAdvConfirm != null) {
+            String src = prefs.confirmSource();
+            String txt;
+            if ("local".equals(src)) txt = "确认：本地 ACT_DONE（同一 boot，不依赖 Shizuku）";
+            else if ("probe".equals(src)) txt = "确认：探针（lspd/zygiskd64）";
+            else if ("none".equals(src)) txt = "确认：未执行激活（按设置）";
+            else if ("g4_probe".equals(src)) txt = "确认：g4 快速方案 · 探针（lspd/zygiskd64）";
+            else if ("g4_local".equals(src)) txt = "确认：g4 快速方案 · 本地 ACT_DONE（同一 boot）";
+            else if ("g4_none".equals(src)) txt = "确认：g4 快速方案 · 未执行激活（按设置）";
+            else txt = "确认：—";
+            tvAdvConfirm.setText(txt);
+        }
         refreshLog();
     }
 
@@ -648,11 +691,15 @@ public class MainActivity extends Activity {
         tvAdvConfig = new TextView(this);
         tvAdvConfig.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         tvAdvConfig.setTextColor(C_TEXT_SUMMARY);
+        tvAdvConfirm = new TextView(this);
+        tvAdvConfirm.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tvAdvConfirm.setTextColor(C_TEXT_SUMMARY);
         box.addView(tvAdvState);
         box.addView(tvAdvAttempt, topMarginLp(3));
         box.addView(tvAdvPick, topMarginLp(2));
         box.addView(tvAdvBoot, topMarginLp(2));
         box.addView(tvAdvConfig, topMarginLp(2));
+        box.addView(tvAdvConfirm, topMarginLp(2));
 
         LinearLayout logBox = new LinearLayout(this);
         logBox.setOrientation(LinearLayout.VERTICAL);
@@ -682,7 +729,7 @@ public class MainActivity extends Activity {
             logDialog = null;
             tvLog = null;
             logScroll = null;
-            tvAdvState = tvAdvAttempt = tvAdvPick = tvAdvBoot = tvAdvConfig = null;
+            tvAdvState = tvAdvAttempt = tvAdvPick = tvAdvBoot = tvAdvConfig = tvAdvConfirm = null;
         });
         logDialog = dlg;
         lastLogHash = 0;
@@ -707,9 +754,81 @@ public class MainActivity extends Activity {
         showAdvancedDialog();
     }
 
-    /** 根管理器行：打开 SukiSU 管理器（launcher intent → queryIntentActivities 回退 → Toast）。 */
-    private void openSukiSUManager() {
-        final String pkg = "com.sukisu.nova";
+    /** 支持的 root 管理器（按优先级：包名 → 显示名）。 */
+    private static final String[][] ROOT_MANAGERS = {
+            {"com.sukisu.nova", "SukiSU-Nova"},
+            {"me.weishu.kernelsu", "KernelSU"},
+            {"com.rifsxd.ksunext", "KernelSU Next"},
+            {"com.topjohnwu.magisk", "Magisk"},
+            {"me.bmax.apatch", "APatch"},
+            {"io.github.huskydg.magisk", "Kitsune Mask"},
+    };
+
+    /** 最近一次检测到的已加载 root 类型："kernelsu" / "magisk" / "apatch" / ""。 */
+    private volatile String lastLoadedKind = "";
+
+    /** 已安装的支持管理器列表（按 ROOT_MANAGERS 优先级）。 */
+    private java.util.List<String[]> installedRootManagers() {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        for (String[] m : ROOT_MANAGERS) {
+            try {
+                getPackageManager().getPackageInfo(m[0], 0);
+                out.add(m);
+            } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    private static boolean isManagerForKind(String pkg, String kind) {
+        if ("kernelsu".equals(kind)) return "com.sukisu.nova".equals(pkg) || "me.weishu.kernelsu".equals(pkg) || "com.rifsxd.ksunext".equals(pkg);
+        if ("magisk".equals(kind)) return "com.topjohnwu.magisk".equals(pkg) || "io.github.huskydg.magisk".equals(pkg);
+        if ("apatch".equals(kind)) return "me.bmax.apatch".equals(pkg);
+        return false;
+    }
+
+    /** 按已加载 root 类型找已安装的管理器显示名（找不到返回 null）。 */
+    private static String managerNameForKind(java.util.List<String[]> installed, String kind) {
+        if (installed == null || installed.isEmpty()) return null;
+        for (String[] m : installed) {
+            if (isManagerForKind(m[0], kind)) return m[1];
+        }
+        return null;
+    }
+
+    /**
+     * 根管理器行点击：打开 root 管理器（装了多个 → setItems 选择；只有一个 → 直接打开）。
+     * 顺序：当前已加载 root 类型匹配的管理器优先 → 已安装列表优先级。
+     */
+    private void openRootManager() {
+        final java.util.List<String[]> installed = installedRootManagers();
+        if (installed.isEmpty()) {
+            Toast.makeText(this, "未检测到可用的根管理器", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final java.util.List<String[]> ordered = new java.util.ArrayList<>();
+        String kind = lastLoadedKind;
+        for (String[] m : installed) if (isManagerForKind(m[0], kind)) ordered.add(m);
+        for (String[] m : installed) if (!ordered.contains(m)) ordered.add(m);
+        if (ordered.size() == 1) {
+            launchRootManager(ordered.get(0));
+            return;
+        }
+        final String[] labels = new String[ordered.size()];
+        for (int i = 0; i < ordered.size(); i++) labels[i] = ordered.get(i)[1];
+        new AlertDialog.Builder(this)
+                .setTitle("根管理器")
+                .setItems(labels, (d, which) -> {
+                    try { if (d != null) d.dismiss(); } catch (Throwable ignored) {}
+                    launchRootManager(ordered.get(which));
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 打开指定包名的 root 管理器（launcher intent → queryIntentActivities 回退 → Toast）。 */
+    private void launchRootManager(String[] mgr) {
+        final String pkg = mgr[0];
+        final String name = mgr[1];
         try {
             Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
             if (i == null) {
@@ -725,14 +844,14 @@ public class MainActivity extends Activity {
                 }
             }
             if (i == null) {
-                Toast.makeText(this, "未安装/无法启动 SukiSU 管理器", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "未检测到可用的根管理器（" + name + " " + pkg + "）", Toast.LENGTH_SHORT).show();
                 return;
             }
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Throwable t) {
-            Toast.makeText(this, "打开 SukiSU 失败：" + t, Toast.LENGTH_LONG).show();
-            try { EventLog.append(this, "[ui] 打开 SukiSU 失败: " + t); } catch (Throwable ignored) {}
+            Toast.makeText(this, "打开 " + name + " 失败：" + t, Toast.LENGTH_LONG).show();
+            try { EventLog.append(this, "[ui] 打开根管理器 " + pkg + " 失败: " + t); } catch (Throwable ignored) {}
         }
     }
 
@@ -795,24 +914,19 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private boolean isSukiSUInstalled() {
-        try {
-            return getPackageManager().getPackageInfo("com.sukisu.nova", 0) != null;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
     /**
-     * 根管理器副标题：
-     *  未安装 → 未安装 SukiSU 管理器；retryActive/inFlight → 缓存或「运行中（窗口期不检测）」（窗口期绝不调 shell）；
-     *  DONE → SukiSU-Nova · 已加载；否则节流 ≥3s 异步 grep -c kernelsu（短超时 5s），调用前再确认未进入窗口期；
-     *  Shizuku 未运行/未授权 → 未连接 Shizuku（无法检测）。
+     * 根管理器副标题（通用多管理器）：本地 PackageManager 查已安装支持列表；加载检测仅当 Shizuku 已连接且非 retryActive/inFlight 窗口期
+     * （≥3s 节流、异步、一次合并 shell 脚本；窗口期绝不调 shell）。
+     *  未安装任何支持管理器 → 未安装根管理器；窗口期 → 缓存或「运行中（窗口期不检测）」；
+     *  Shizuku 未运行/未授权 → `<Name> · 未连接 Shizuku（无法检测）`；
+     *  正常检测 → 已加载的 `<Name> · 已加载`（kernelsu / magiskd|magisk64 / apd|kpatch）；全未加载 → 已安装第一个 `<Name> · 未加载`；
+     *  DONE 且缓存过已加载 → 保留已加载文案。
      */
     private void refreshManagerSummary(boolean ping, boolean auth) {
         if (tvMgrSummary == null) return;
-        if (!isSukiSUInstalled()) {
-            mgrSummary = "未安装 SukiSU 管理器";
+        java.util.List<String[]> installed = installedRootManagers();
+        if (installed.isEmpty()) {
+            mgrSummary = "未安装根管理器";
             tvMgrSummary.setText(mgrSummary);
             return;
         }
@@ -820,19 +934,16 @@ public class MainActivity extends Activity {
             tvMgrSummary.setText(mgrSummary != null ? mgrSummary : "运行中（窗口期不检测）");
             return;
         }
-        if (Tune.ST_DONE.equals(prefs.state())) {
-            mgrSummary = "SukiSU-Nova · 已加载";
+        if (!ping || !auth) {
+            String name = managerNameForKind(installed, lastLoadedKind);
+            if (name == null) name = installed.get(0)[1];
+            mgrSummary = name + " · 未连接 Shizuku（无法检测）";
+            lastMgrCheckMs = SystemClock.uptimeMillis();
             tvMgrSummary.setText(mgrSummary);
             return;
         }
         long now = SystemClock.uptimeMillis();
         if (mgrSummary != null && now - lastMgrCheckMs < 3000) {
-            tvMgrSummary.setText(mgrSummary);
-            return;
-        }
-        if (!ping || !auth) {
-            mgrSummary = "未连接 Shizuku（无法检测）";
-            lastMgrCheckMs = now;
             tvMgrSummary.setText(mgrSummary);
             return;
         }
@@ -844,24 +955,57 @@ public class MainActivity extends Activity {
         lastMgrCheckMs = now;
         new Thread(() -> {
             String res = null;
+            String kind = lastLoadedKind;
             try {
                 if (!(prefs.retryActive() || prefs.inFlight())) {
-                    ShizukuShell.Res r = ShizukuShell.sh("grep -c kernelsu /proc/modules 2>/dev/null", 5);
-                    int k = -1;
-                    try { k = Integer.parseInt(r.out == null ? "" : r.out.trim()); } catch (Throwable t) { k = -1; }
-                    if (k < 0) res = "检测失败";
-                    else if (k > 0 || Tune.ST_DONE.equals(prefs.state())) res = "SukiSU-Nova · 已加载";
-                    else res = "SukiSU-Nova · 未加载";
+                    // 合并一次 shell：kernelsu 模块计数 / magiskd|magisk64 / apd|kpatch
+                    ShizukuShell.Res r = ShizukuShell.sh(
+                            "echo RK=$(grep -c kernelsu /proc/modules 2>/dev/null); P=$(ps -A -o NAME 2>/dev/null | grep -E 'magiskd|magisk64' | head -1); [ -n \"$P\" ] && echo RM=$P; Q=$(ps -A -o NAME 2>/dev/null | grep -E 'apd|kpatch' | head -1); [ -n \"$Q\" ] && echo RA=$Q; echo RD=done", 5);
+                    String out = r.out == null ? "" : r.out;
+                    boolean ksu = false, magisk = false, apatch = false, parsed = false;
+                    for (String line : out.split("\\r?\\n")) {
+                        line = line.trim();
+                        if (line.startsWith("RK=")) {
+                            try { ksu = Integer.parseInt(line.substring(3).trim()) > 0; } catch (Throwable ignored) {}
+                            parsed = true;
+                        } else if (line.startsWith("RM=") && line.length() > 3) {
+                            magisk = true;
+                        } else if (line.startsWith("RA=") && line.length() > 3) {
+                            apatch = true;
+                        } else if (line.equals("RD=done")) {
+                            parsed = true;
+                        }
+                    }
+                    if (!parsed) {
+                        res = "检测失败";
+                    } else {
+                        if (ksu) kind = "kernelsu";
+                        else if (magisk) kind = "magisk";
+                        else if (apatch) kind = "apatch";
+                        else kind = "";
+                        if (kind.isEmpty() && Tune.ST_DONE.equals(prefs.state())) kind = lastLoadedKind.isEmpty() ? "kernelsu" : lastLoadedKind;
+                    }
                 }
             } catch (Throwable t) {
                 res = "检测失败";
             }
-            final String out = res;
+            final String outKind = kind;
+            final String outRes = res;
             h.post(() -> {
                 mgrChecking = false;
-                if (out != null) {
-                    mgrSummary = out;
-                    if (tvMgrSummary != null) tvMgrSummary.setText(out);
+                if (outRes != null) {
+                    mgrSummary = outRes;
+                    if (tvMgrSummary != null) tvMgrSummary.setText(outRes);
+                    return;
+                }
+                lastLoadedKind = outKind;
+                java.util.List<String[]> inst = installedRootManagers();
+                if (!inst.isEmpty()) {
+                    String name = managerNameForKind(inst, outKind);
+                    boolean loaded = !outKind.isEmpty();
+                    if (name == null) name = inst.get(0)[1];
+                    mgrSummary = name + (loaded ? " · 已加载" : " · 未加载");
+                    if (tvMgrSummary != null) tvMgrSummary.setText(mgrSummary);
                 }
             });
         }, "lspriv-mgrcheck").start();
@@ -893,20 +1037,28 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** 执行策略归一化："memstart" 或 "auto"。 */
+    /** 执行策略归一化："auto" / "memstart" / "g4" / "permissive"（未知值 → auto）。 */
     private static String normStrategy(String s) {
-        return "memstart".equals(s) ? "memstart" : "auto";
+        if ("memstart".equals(s)) return "memstart";
+        if ("g4".equals(s)) return "g4";
+        if ("permissive".equals(s)) return "permissive";
+        return "auto";
     }
 
-    /** 执行策略显示文本：自动（推荐） / 旧候选 pick=5。 */
+    /** 执行策略显示文本：自动（推荐） / 旧候选 pick=5 / 旧 g4 快速 / 实验（permissive）。 */
     private String strategyValueLabel() {
-        return "memstart".equals(normStrategy(prefs.strategy())) ? "旧候选 pick=5" : "自动（推荐）";
+        String st = normStrategy(prefs.strategy());
+        if ("permissive".equals(st)) return "实验（permissive）";
+        if ("g4".equals(st)) return "旧 g4 快速";
+        if ("memstart".equals(st)) return "旧候选 pick=5";
+        return "自动（推荐）";
     }
 
-    /** 执行策略纯列表（setItems）：自动（KASLR image 优先，旧候选兜底）/ 旧候选 pick=5 兼容模式（较慢）；当前项带「 ✓ 当前」；保存到 Prefs，下一发生效。 */
+    /** 执行策略纯列表（setItems）：自动（KASLR image 优先，旧候选兜底）/ 旧候选 pick=5 兼容 / 旧 g4 快速（短窗口，不黑屏）/ 实验：permissive 策略（仍会黑屏）；当前项带「 ✓ 当前」；保存到 Prefs，下一发生效。 */
     private void showStrategyPicker() {
-        final String[] labels = {"自动（KASLR image 优先，旧候选兜底）", "旧候选 pick=5 兼容模式（较慢）"};
-        final String[] values = {"auto", "memstart"};
+        final String[] labels = {"自动（KASLR image 优先，旧候选兜底）", "旧候选 pick=5 兼容", "旧 g4 快速（短窗口，不黑屏）", "实验：permissive 策略（仍会黑屏）"};
+        final String[] values = {"auto", "memstart", "g4", "permissive"};
+        final String[] descs = {"自动（KASLR image 优先，旧候选兜底）", "旧候选 pick=5 兼容（lspriv memstart）", "旧 g4 快速（短窗口，不黑屏）", "实验：permissive 策略（仍会黑屏；LD_PRELOAD=libselfattr.so + policy_perm，主 binary 346a3191）"};
         String cur = normStrategy(prefs.strategy());
         final String[] shown = new String[labels.length];
         for (int i = 0; i < labels.length; i++) {
@@ -916,7 +1068,43 @@ public class MainActivity extends Activity {
                 .setTitle("执行策略（改完下一发生效）")
                 .setItems(shown, (d, which) -> {
                     prefs.setStrategy(values[which]);
-                    EventLog.append(this, "[ui] 执行策略改为 " + values[which] + "（下一发生效）");
+                    EventLog.append(this, "[ui] 执行策略改为 " + values[which] + "（" + descs[which] + "，下一发生效）");
+                    try { if (d != null) d.dismiss(); } catch (Throwable ignored) {}
+                    refreshUi();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 激活方式归一化："zygote" / "soft" / "none"（未知值 → zygote）。 */
+    private static String normActivation(String s) {
+        if ("none".equals(s)) return "none";
+        if ("soft".equals(s)) return "soft";
+        return "zygote";
+    }
+
+    /** 激活方式显示文本：标准（推荐） / 软重启 / 不执行任何操作。 */
+    private String activationValueLabel() {
+        String m = normActivation(prefs.activationMode());
+        if ("none".equals(m)) return "不执行任何操作";
+        if ("soft".equals(m)) return "软重启";
+        return "标准（推荐）";
+    }
+
+    /** 激活方式纯列表（setItems）：标准（停/启 zygote，推荐）/ 软重启（ksud soft-reboot）/ 不执行任何操作（只跑 exploit，不激活）；当前项带「 ✓ 当前」；保存到 Prefs，下一发生效。 */
+    private void showActivationPicker() {
+        final String[] labels = {"标准（停/启 zygote，推荐）", "软重启（ksud soft-reboot）", "不执行任何操作（只跑 exploit，不激活）"};
+        final String[] values = {"zygote", "soft", "none"};
+        String cur = normActivation(prefs.activationMode());
+        final String[] shown = new String[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            shown[i] = labels[i] + (values[i].equals(cur) ? " ✓ 当前" : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("激活方式（改完下一发生效）")
+                .setItems(shown, (d, which) -> {
+                    prefs.setActivationMode(values[which]);
+                    EventLog.append(this, "[ui] 激活方式改为 " + values[which] + "（" + ("none".equals(values[which]) ? "不执行任何操作：只跑 exploit，不激活" : ("soft".equals(values[which]) ? "软重启 ksud soft-reboot" : "标准 stop/start zygote")) + "，下一发生效）");
                     try { if (d != null) d.dismiss(); } catch (Throwable ignored) {}
                     refreshUi();
                 })

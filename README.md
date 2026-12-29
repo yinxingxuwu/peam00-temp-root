@@ -66,6 +66,12 @@
 - **PEAT00 备选 payload**（`exploit/payload/peat00/`）：`g4k249_peat00` + `kernelsu21v-peat00-signed.ko` + `launch_probe151_peat00.sh` + `profile-peat00.json`。
   8 个 compat_414 地址 = PEAM00 的 +0x1000（`sys_call_table` 0x9cfd000、`mntns_ops` 0x9d15e80、`proc_*_ops` 0x9d17130/0x9d17220/0x9d17310），
   其余数据符号/偏移不变；**已由 PEAT00 真机实测通过（临时 root uid=0、context u:r:oplus_shell:s0，SukiSU-Nova 可加载模块；重启后失效）**。
+- **TideRoot v2.3 单 APK（2026-12-30）**：
+  - **执行策略四项**：`自动（KASLR image 优先，旧候选兜底）`、`旧候选 pick=5 兼容`、`旧 g4 快速（短窗口，不黑屏）`、`实验：permissive 策略（仍会黑屏）`。激活方式仍三项独立（标准 / 软重启 / 不执行任何操作）。
+  - **旧 g4 快速修复**：每次运行使用唯一 `dyn_h27_<pid>_<epoch>.txt`（避免上一发 root 创建成 unlabeled 后 shell 写不进）、成功判据收紧为 `all done + ka=0 + ir=0 + mg=0`（不再假成功）、标准激活改为 detached root 脚本（`setsid`，`stop/start zygote` + ksud + `ACT_DONE`，不再被 stop zygote 带死）、激活日志写到 App 外部 files 目录并由 App 本地恢复（BOOT_COMPLETED 后不依赖 Shizuku 直接 DONE）；窗口后 App/zygote 用外部日志确认，不再误 reboot。
+  - **实测（PEAM00，2026-12-29/30）**：g4 窗口约 8 秒成功，`ksu=1`、SELinux Enforcing，zygote/system_server/SystemUI 从开机存活不黑不重启；g4+不执行激活 2 发成功；g4+标准激活：boot 不变、K=1、zygote/lspd/zygiskd64 起来，`G4_ACT_START+ACT_DONE` 写入外部日志，App 恢复 DONE。g4 窗口单发约 6/7（约 86%）；失败（偶发 kernel panic 重启或校验不过）后自动重试，两发累计约 98%+；重启后需重新启动 Shizuku 才会续跑。
+  - **实验 permissive**：能加载 permissive policy 并跑完 W5/W4，但 policy 只能在 W2 root 后的 B 阶段加载，W1→B 约 100 秒 allow-all 仍会杀 App/框架，**不能避免黑屏**；仅作实验保留。
+  - **Zygisk Next 1.5.4 兼容提示**：1.5.4 要求 KernelSU UAPI 7+（KernelSU 3.3.2+）；当前临时 root 的 SukiSU-Nova 3.0.0（`kernelsu22v-signed.ko` / `kernelsu21v-peat00-signed.ko`）为 UAPI 6，请用 **Zygisk Next 1.5.3**（UAPI 6 可用，LSPosed 正常）；新版 SukiSU-Nova 需把 `suki/peam00-4.14.patch` 移植到上游 HEAD 并重编 LKM，尚未完成。
 - **自动适配**：`tools/autotarget.py`（PC，Image+kallsyms → target JSON/.h）；App 里「**自选 boot.img 自动适配**」
   （纯手机构建，自带 `BootImg/Kallsyms/A64/AutoTarget` 的 Java 移植，选一个 boot.img 即可出 JSON）；
   宿主 JVM 回归用 `tools/autoport_host/AutoTargetCli.java`。用法、32 个字段与限制见 [`docs/AUTOPORT.md`](docs/AUTOPORT.md)。
@@ -194,11 +200,11 @@ suki/               SukiSU-Nova 的 4.14 适配补丁（kernel/compat_414.c 等 
 
 - **偶发崩**：窗口链在 round 0 会崩（`Unable to handle kernel paging request at virtual address ffffff8000000038`、
   `pc rt_mutex_adjust_prio_chain+0x150`、`x27=ffffff8000000000`）→ kernel panic → 自动重启。`auto_root.sh` 当 crash 处理，
-  等设备回来换 boot 重跑。崩率不稳：verify250（`g4k248` + `launch_probe153.sh`，12 发）**1 成 11 崩（≈91.7%）**，
-  崩点多为 round 0 pre（6/12），其余在 round1/2/3 和 round7 后；签名 9 发老签名、1 发 `rb_erase_cached+0x11c`、1 发未知。
-  同配置的 verify248 是 5 发 3 成 2 崩 —— 样本小、散布大，**没有收敛**。
+  等设备回来换 boot 重跑。崩率不稳：旧 verify250（`g4k248` + `launch_probe153.sh`，12 发）**1 成 11 崩（≈91.7%）**；
+  当前 `g4k250` + 修复后 App 流程（2026-12-29/30，PEAM00 小样本）实测单发 **6/7 成功（约 86%，1 次在 round0 同签名崩）**，
+  失败后自动重试两发累计约 98%+、多发接近 100%；重启后需重新启动 Shizuku 才会续跑。
 - **同一 boot 只试一次**：崩后状态脏，别在同一个 boot 再开窗。
-- **/data/local/tmp/cb1 的残留**：旧 boot 建的 dyn_h 文件可能是别的 SELinux 标签（shell 删不掉），不影响；换文件名（`dyn_h27.txt` / `dyn_h25.txt`）。
+- **/data/local/tmp/cb1 的残留**：旧 boot 建的文件可能是别的 SELinux 标签（shell 删不掉）；当前 g4 脚本每次运行使用唯一 `dyn_h27_<pid>_<epoch>.txt`（PEAT00 为 `dyn_h25_...`），旧固定名残留不再影响。
 - **重启后要重跑**（root 不持久）。
 - **管理器显示「未安装」**（真我 V23 / RMX3571 案例）：如果管理器进程在 kernelsu 装载前就已经活着，`am start` 只是把旧进程拉回前台，
   不会重新走 setresuid → 拿不到 `[ksu_driver]` fd → 界面「未安装」。**`am force-stop com.sukisu.nova` 再 `am start` 即可**

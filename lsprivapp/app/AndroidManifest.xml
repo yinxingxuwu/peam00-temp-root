@@ -11,6 +11,11 @@
     <!-- Android 11+ 包可见性：没有 queries 时 getLaunchIntentForPackage/queryIntentActivities 看不到 SukiSU / Shizuku -->
     <queries>
         <package android:name="com.sukisu.nova" />
+        <package android:name="me.weishu.kernelsu" />
+        <package android:name="com.rifsxd.ksunext" />
+        <package android:name="com.topjohnwu.magisk" />
+        <package android:name="me.bmax.apatch" />
+        <package android:name="io.github.huskydg.magisk" />
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
     <application android:label="TideRoot" android:debuggable="true" android:largeHeap="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">

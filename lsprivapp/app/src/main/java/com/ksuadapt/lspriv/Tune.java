@@ -88,6 +88,103 @@ public final class Tune {
     /** chmod 755 的资产 / 其余 644。 */
     public static final String[] ASSETS_EXEC = {"lsprivilege", "lsprivilege_legacy", "bpfread_abs", "keyadd"};
 
+    // ==== 旧 g4 快速策略（独立 asset 目录 assets/g4/，部署到 /data/local/tmp/cb1；不复用 lspriv 路径） ====
+
+    public static final String G4_DEVICE_DIR = "/data/local/tmp/cb1";
+    public static final String[] G4_ASSETS = {
+            "g4k250",
+            "launch_probe156.sh",
+            "profile-peam00.json",
+            "bpfread_abs",
+            "keyadd",
+            "test_cert.der",
+            "kernelsu22v-signed.ko",
+    };
+    public static final String[] G4_ASSET_MD5 = {
+            "65cbf38cb8deaa0d137b71fef89ade6e", // g4k250 184232B
+            "105cf76f2b7722f224aac3ab0306d271", // launch_probe156.sh 2085B（每次运行唯一 dyn 文件 DYN=/data/local/tmp/cb1/dyn_h27_$$_$(date +%s).txt，chmod 666；G4_DYNH_PATH=$DYN；不再用固定名 dyn_h27.txt，避免 root/unlabeled 删不掉的坑）
+            "9fb95c164082d6a9eb4b70795fafff9a", // profile-peam00.json 577B
+            "77bc990ecb62613f4d7c6c816d3b67ce", // bpfread_abs 9608B
+            "010622c522a31aee68a35ce9a74f7953", // keyadd 9272B
+            "53453d68b61dba9c8f618e48c5fc4c6e", // test_cert.der 1305B
+            "64d04ebdf2fdad7783acbc01a271ff83", // kernelsu22v-signed.ko 5129069B
+    };
+    /** chmod 755 的 g4 资产（其余 644）。 */
+    public static final String[] G4_ASSETS_EXEC = {"g4k250", "bpfread_abs", "keyadd", "launch_probe156.sh"};
+
+    // ==== g4 专用独立激活（detached 执行；避免 stop zygote 把 App/Shizuku 杀掉导致后半 start zygote 跑不到） ====
+
+    /** g4 专用激活脚本路径（每 attempt 启动前写入并 chmod 755；detached 执行，不经 App 同步等待）。 */
+    public static final String G4_ACTIVATE_SH = DEVICE_DIR + "/g4_activate.sh";
+    /** g4 专用激活脚本：Tune.ACTIVATE_SCRIPT 步骤 + 开头 G4_ACT_START boot=<boot_id 前 8 位> + 末尾 echo ACT_DONE。 */
+    public static final String G4_ACTIVATE_SCRIPT = ""
+            + "echo G4_ACT_START boot=$(cut -c1-8 /proc/sys/kernel/random/boot_id)\n"
+            + "/system/bin/stop zygote_secondary\n"
+            + "/system/bin/stop zygote\n"
+            + "sleep 2\n"
+            + "/data/adb/ksud post-fs-data\n"
+            + "sleep 1\n"
+            + "/system/bin/start zygote\n"
+            + "/system/bin/start zygote_secondary\n"
+            + "sleep 1\n"
+            + "/data/adb/ksud services\n"
+            + "/data/adb/ksud boot-completed\n"
+            + "echo ACT_DONE\n";
+
+    private static String boot6(String boot) {
+        StringBuilder sb = new StringBuilder();
+        String b = shortBoot(boot == null ? "" : boot);
+        for (int i = 0; i < b.length(); i++) {
+            char c = b.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) sb.append(c);
+        }
+        String x = sb.toString();
+        if (x.length() > 6) x = x.substring(0, 6);
+        return x.isEmpty() ? "noboot" : x;
+    }
+
+    /**
+     * g4 zygote 激活唯一日志：<dir>/g4_activate_<attempt>_<boot6>.log（每 attempt / 每 boot 唯一，不复用旧 .auto_activate.log）。
+     * dir 由调用方传 App 外部 files 目录（getExternalFilesDir(null) 的绝对路径，动态取、不硬编码包名/用户号）：
+     * /data/local/tmp/lspriv 下 root:root 的日志 App(untrusted_app) 被 SELinux 拒读；App 外部 files 目录 root 经 $KS debug su 可写且 App 可读。
+     */
+    public static String g4ActivateLogPath(String dir, int attempt, String boot) {
+        return dir + "/g4_activate_" + attempt + "_" + boot6(boot) + ".log";
+    }
+
+    /** g4 soft 激活唯一日志：<dir>/g4_soft_activate_<attempt>_<boot6>.log（dir 同上是 App 外部 files 目录绝对路径）。 */
+    public static String g4SoftActivateLogPath(String dir, int attempt, String boot) {
+        return dir + "/g4_soft_activate_" + attempt + "_" + boot6(boot) + ".log";
+    }
+
+    // ==== permissive 策略（实验，仍会黑屏；strategy=permissive）额外资产与 marker ====
+
+    /**
+     * 仅 strategy=permissive 时额外部署（到 /data/local/tmp/lspriv）：
+     *   bpfread_wrapper.sh → bpfread_abs（755，覆盖原 bpfread_abs；原 bpfread_abs 在 permissive 下改部署为 bpfread_abs.bin）
+     *   注意：bpfread_wrapper.sh 是纯 ELF（不是文本脚本；按字节原样部署，不依赖窗口期 shell/toybox）；
+     *   它直接读 policy_perm 写 /sys/fs/selinux/load，然后 execv bpfread_abs.bin；读 LSPRIVILEGE_PERM_ID 写 .policy_loaded_<id>/.policy_load_<id>.log。
+     *   libselfattr.so → libselfattr.so（755）
+     *   policy_perm → policy_perm（644）
+     */
+    public static final String[] PERM_ASSETS = {"bpfread_wrapper.sh", "libselfattr.so", "policy_perm"};
+    public static final String[] PERM_ASSET_MD5 = {
+            "58cdc6f344888cd3d8f20edd081917eb", // bpfread_wrapper.sh 9064B 纯 ELF（单次整写版，含 stderr debug）→ 远端 bpfread_abs(755)；直接 load policy_perm→/sys/fs/selinux/load 后 execv bpfread_abs.bin；读 LSPRIVILEGE_PERM_ID 写 .policy_loaded_<id>/.policy_load_<id>.log
+            "66af688711ea057fd955a42b6c96bd99", // libselfattr.so 7896B → 远端 libselfattr.so(755)；读 LSPRIVILEGE_PERM_ID，marker .policy_loaded_<id>
+            "942fca27b6e4351256f999bc1a4a2139", // policy_perm 919431B → 远端 policy_perm(644)
+    };
+    public static final String PERM_BPFREAD_BIN = "bpfread_abs.bin";
+    /** 启动前（安全期）要删除的 permissive marker 文件。 */
+    public static final String POLICY_LOADED_MARKER = DEVICE_DIR + "/.policy_loaded";
+    public static final String POLICY_LOAD_LOG = DEVICE_DIR + "/.policy_load.log";
+    public static final String SELFATTR_LOG = DEVICE_DIR + "/.selfattr.log";
+    public static final String SELFATTR_LOADED = DEVICE_DIR + "/.selfattr.loaded";
+
+    public static boolean isG4ExecAsset(String name) {
+        for (String s : G4_ASSETS_EXEC) if (s.equals(name)) return true;
+        return false;
+    }
+
     // ==== 持久化状态码 ====
 
     public static final String ST_IDLE = "IDLE";
@@ -104,6 +201,8 @@ public final class Tune {
     public static final String ST_GAVE_UP = "GAVE_UP";
     public static final String ST_STOPPED = "STOPPED";
     public static final String ST_ERROR = "ERROR";
+    /** exploit 成功、KernelSU 已加载，但按设置未执行激活操作（mode=none；未停/启 zygote，LSPosed 未加载）。 */
+    public static final String ST_NO_ACTIVATE = "NO_ACTIVATE";
 
     public static String stateLabel(String st) {
         if (st == null) return "空闲";
@@ -120,6 +219,7 @@ public final class Tune {
             case ST_ACT_FAILED: return "KernelSU 已加载，LSPosed 激活未确认";
             case ST_GAVE_UP: return "达到最大尝试次数，已停止";
             case ST_STOPPED: return "已停止";
+            case ST_NO_ACTIVATE: return "KernelSU 已加载，未执行激活操作（LSPosed 未加载）";
             case ST_ERROR: return "出错，已停止（看日志）";
             default: return "空闲";
         }
@@ -197,15 +297,25 @@ public final class Tune {
             + "grep -c kernelsu /proc/modules 2>/dev/null; "
             + "ps -A -o PID,NAME | grep -E 'zygote64|lspd|zygiskd64|zn-zygisk|system_server|systemui'";
 
-    /** lsprivilege 运行命令（末尾由调用方拼上 RUNLOG 重定向与 rc 写入）。mainCpu/consumerCpu/strategy 由调用方在每 attempt 开始前解析/读取。 */
-    public static String runCommand(String runlogPath, int mainCpu, int consumerCpu, String strategy) {
+    /** lsprivilege 运行命令（末尾由调用方拼上 RUNLOG 重定向与 rc 写入）。mainCpu/consumerCpu/strategy/activationMode/permId 由调用方在每 attempt 开始前解析/生成。 */
+    public static String runCommand(String runlogPath, int mainCpu, int consumerCpu, String strategy, String activationMode, String permId) {
         // 双 binary：auto → 主 lspriv_bin_346a3191（W1 多播 route 稳，不认 LSPRIVILEGE_STRATEGY 也无害）；
         // memstart（旧候选 pick=5 兼容模式）→ lspriv_bin_6fa11120 + LSPRIVILEGE_STRATEGY=memstart
         // LSPRIVILEGE_KS：W5 complete 后由 exploit 父进程自己 fork/exec "$KS" debug su 跑激活脚本（App/watcher 被杀也能激活）
         // LSPRIVILEGE_MAIN_CPU / LSPRIVILEGE_CONSUMER_CPU：CPU 核心组（自动时由 RetryService 从 /proc/self/status 解析；下一发生效）
         boolean memstart = "memstart".equals(strategy);
+        boolean permissive = "permissive".equals(strategy);
         String strat = memstart ? "memstart" : "auto";
-        String bin = memstart ? REMOTE_LSPRIVILEGE_LEGACY : REMOTE_LSPRIVILEGE;
+        String bin = memstart ? REMOTE_LSPRIVILEGE_LEGACY : REMOTE_LSPRIVILEGE; // permissive 也走主 binary 346a3191（不用 legacy）
+        // permissive（实验，仍会黑屏）：前缀加 LD_PRELOAD=/data/local/tmp/lspriv/libselfattr.so；LSPRIVILEGE_STRATEGY=auto 保留
+        // 每次 attempt 唯一 marker ID：LSPRIVILEGE_PERM_ID='<id>'（native 父进程 → root child / bpfread wrapper / libselfattr 继承同一 env，用 .policy_loaded_<id>/.policy_load_<id>.log，避免用到旧 root 遗留 marker）
+        String preloadEnv = permissive ? (" LD_PRELOAD=" + DEVICE_DIR + "/libselfattr.so") : "";
+        String permIdEnv = (permissive && permId != null && !permId.isEmpty()) ? (" LSPRIVILEGE_PERM_ID='" + permId + "'") : "";
+        // 激活方式：zygote（标准）→ LSPRIVILEGE_KS=Tune.KS_PATH（native 父进程自激活喂标准激活脚本）；
+        // soft（软重启）→ LSPRIVILEGE_KS=<activate_soft.sh wrapper>（wrapper 忽略 stdin，直接 ksud post-fs-data + ksud soft-reboot）；
+        // none（不执行任何激活操作）→ 不设置 LSPRIVILEGE_KS（native 打印 [auto-activate] skipped (no LSPRIVILEGE_KS)，只跑 exploit）
+        String actNorm = "none".equals(activationMode) ? "none" : ("soft".equals(activationMode) ? "soft" : "zygote");
+        String ksEnv = "none".equals(actNorm) ? "" : (" LSPRIVILEGE_KS='" + ("soft".equals(actNorm) ? SOFT_ACTIVATE_WRAPPER : KS_PATH) + "'");
         // 关键：把 lspriv 直接后台起，立刻把它的 PID（$!）写到 .watch.pid（覆盖 watcher 早先写的自身 pid）。
         // 这样 W5 时 rooted child 的 `W` 命令读 .watch.pid 设 oom_score_adj=-1000 保护的就是 exploit 父进程（lspriv），
         // 避免 W4 阶段父进程被 LMK 杀掉导致日志停在 after_align。
@@ -214,7 +324,9 @@ public final class Tune {
         // wait $LP 后 $? 是 lspriv 的退出码；stdin 对非交互后台作业为 /dev/null（lspriv 用 --load-prebuilt-profile，不读 stdin）。
         return "cd " + DEVICE_DIR
                 + "; LSPRIVILEGE_HOME=" + DEVICE_DIR
-                + " LSPRIVILEGE_KS='" + KS_PATH + "'"
+                + preloadEnv
+                + permIdEnv
+                + ksEnv
                 + " LSPRIVILEGE_MAIN_CPU=" + mainCpu
                 + " LSPRIVILEGE_CONSUMER_CPU=" + consumerCpu
                 + " LSPRIVILEGE_STRATEGY=" + strat
@@ -226,6 +338,20 @@ public final class Tune {
     public static String activateRemoteCommand() {
         return "printf '%s\\n' '" + ACTIVATE_SCRIPT + "' | '" + KS_PATH + "' debug su";
     }
+
+    /**
+     * 激活方式 = 软重启时，native 父进程自激活用的 wrapper 脚本：
+     * App 在启动 lspriv 前写入 {@link #SOFT_ACTIVATE_WRAPPER} 并 chmod 755；
+     * runCommand 的 LSPRIVILEGE_KS 指向该 wrapper（而不是 KS_PATH）；native 的 run_parent_auto_activate()
+     * 会 execl 这个 wrapper 并把标准激活脚本喂到 stdin —— wrapper 忽略 stdin，直接 `$KS debug su` 喂
+     * `ksud post-fs-data` + `ksud soft-reboot` + `echo ACT_DONE`。
+     */
+    public static final String SOFT_ACTIVATE_WRAPPER = DEVICE_DIR + "/activate_soft.sh";
+    public static final String SOFT_ACTIVATE_WRAPPER_SCRIPT = ""
+            + "#!/system/bin/sh\n"
+            + "KS='" + KS_PATH + "'\n"
+            + "cat >/dev/null\n"
+            + "printf '%s\\n' '/data/adb/ksud post-fs-data' '/data/adb/ksud soft-reboot' 'echo ACT_DONE' | \"$KS\" debug su\n";
 
     public static int pickFor(int attemptNo) {
         int n = PICK_ORDER.length;
@@ -241,6 +367,97 @@ public final class Tune {
     public static boolean isExecAsset(String name) {
         for (String s : ASSETS_EXEC) if (s.equals(name)) return true;
         return false;
+    }
+
+    // ==== 本地 /proc PID 快照（App 自己 Java File 读，不调 shell / 不走 binder；窗口期也能用） ====
+
+    private static String readProcText(String path) {
+        java.io.FileInputStream in = null;
+        try {
+            in = new java.io.FileInputStream(path);
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            if (n <= 0) return "";
+            String s = new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+            int z = s.indexOf('\0');
+            if (z >= 0) s = s.substring(0, z);
+            return s.trim();
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
+        }
+    }
+
+    /**
+     * 本地 PID 快照（纯 Java File 遍历 /proc，不依赖 sh/binder，窗口期也能用）：
+     * 遍历 /proc/<数字>，读 /proc/<pid>/cmdline（空则 comm），匹配 zygote64 / system_server / com.android.systemui（或 systemui）/ surfaceflinger；
+     * 返回 "zygote=<pid> system_server=<pid> sysui=<pid> sf=<pid>"，找不到写 "-"；跳过自身 pid。
+     * 用途：permissive 初始 load_policy 后 adbd 旧 SID 失效、adb shell 无输出时，从 App 日志里拿关键进程 PID。
+     */
+    public static String pidSnapshot() {
+        String zygote = "-", ss = "-", sysui = "-", sf = "-";
+        int self = -1;
+        try { self = android.os.Process.myPid(); } catch (Throwable ignored) {}
+        java.io.File[] dirs = null;
+        try { dirs = new java.io.File("/proc").listFiles(); } catch (Throwable ignored) {}
+        if (dirs == null) return "zygote=" + zygote + " system_server=" + ss + " sysui=" + sysui + " sf=" + sf;
+        for (java.io.File d : dirs) {
+            if (d == null) continue;
+            String name = d.getName();
+            if (name == null || name.isEmpty()) continue;
+            boolean numeric = true;
+            for (int i = 0; i < name.length(); i++) { char c = name.charAt(i); if (c < '0' || c > '9') { numeric = false; break; } }
+            if (!numeric) continue;
+            int pid;
+            try { pid = Integer.parseInt(name); } catch (Throwable t) { continue; }
+            if (pid <= 0 || pid == self) continue;
+            String cmd = readProcText("/proc/" + pid + "/cmdline");
+            if (cmd.isEmpty()) cmd = readProcText("/proc/" + pid + "/comm");
+            if (cmd.isEmpty()) continue;
+            if (cmd.indexOf('\0') >= 0) cmd = cmd.replace('\0', ' ').trim();
+            boolean hit = false;
+            if ("-".equals(zygote) && cmd.contains("zygote64")) { zygote = name; hit = true; }
+            if (!hit && "-".equals(ss) && cmd.contains("system_server")) { ss = name; hit = true; }
+            if (!hit && "-".equals(sysui) && (cmd.contains("com.android.systemui") || cmd.equals("systemui") || cmd.startsWith("systemui "))) { sysui = name; hit = true; }
+            if (!hit && "-".equals(sf) && cmd.contains("surfaceflinger")) { sf = name; hit = true; }
+            if (!"-".equals(zygote) && !"-".equals(ss) && !"-".equals(sysui) && !"-".equals(sf)) break;
+        }
+        return "zygote=" + zygote + " system_server=" + ss + " sysui=" + sysui + " sf=" + sf;
+    }
+
+    // ==== 本地 ACT_DONE 判据（App 自己 Java 读，不依赖 Shizuku） ====
+
+    /** native 父进程自激活写的日志（0644；App 同 uid 可直接读）。 */
+    public static final String AUTO_ACTIVATE_LOG = DEVICE_DIR + "/.auto_activate.log";
+
+    /**
+     * 本地读 .auto_activate.log（App Java 读，不调 shell）：是否存在独立行 ACT_DONE（trim 后完全相等）。
+     * 仅作成功确认：需同时满足 runlog 成功判据（W5）且 boot_id 未变（同一 boot）。
+     */
+    public static boolean localActivateDone() {
+        java.io.FileInputStream in = null;
+        try {
+            java.io.File f = new java.io.File(AUTO_ACTIVATE_LOG);
+            if (!f.isFile()) return false;
+            in = new java.io.FileInputStream(f);
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bo.write(buf, 0, n);
+                if (bo.size() > 1024 * 1024) break;
+            }
+            String txt = new String(bo.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            for (String line : txt.split("\\r?\\n")) {
+                if ("ACT_DONE".equals(line.trim())) return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (in != null) { try { in.close(); } catch (Throwable ignored) {} }
+        }
     }
 
     // ==== 本地 boot_id（App 自己 Java 读，不调 shell） ====

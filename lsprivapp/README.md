@@ -10,7 +10,7 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
 ## 当前版本
 
 - 应用名：`TideRoot`（包名仍为 `com.ksuadapt.lspriv`，升级安装不丢数据）
-- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `e138aae46a5c7d2da150ff90becb9853`，4,670,791 B）
+- 版本：1.0（APK `lsprivapp/dist/tideroot_1.0.apk`，md5 `31d06107c5cff8b4ed965c7a3de9bde2`，4,904,465 B）
 - profile：4.14.186+，`prepare_max_attempts=6`、`prepare_timeout_ms=360000`
 - 主二进制（自动策略）：`346a319180c7efe2a6fcc187c5ef8f8e`，3,088,904 B
 - 兼容二进制（旧候选策略）：`6fa1112062ebbac034847a5a353c11fa`，3,089,160 B
@@ -24,7 +24,11 @@ KernelSU 模块加载 → W4 SELinux 还原 → 自动激活的流程。**重启
   - 自动（推荐）：主 binary `346a3191`，KASLR image 优先，perf 失败回退 memstart 候选；
   - 旧候选 pick=5：兼容 binary `6fa11120` + `LSPRIVILEGE_STRATEGY=memstart`，跳过 perf slide。
 - **激活方式可选**：默认「标准（停/启 zygote）」；新增「软重启（ksud soft-reboot）」——软重启模式下 App 写 `activate_soft.sh` wrapper 让父进程自激活执行 `ksud post-fs-data` + `ksud soft-reboot`；实测 clean boot `935e2df4`：start 03:44:52 → W1 03:45:22 → child root 03:46:48 → W5 result 03:47:21 → `auto-activate started ks=activate_soft.sh`/done rc=0 03:47:53 → LSPosed bridge 03:48:23 → App 探针 DONE 03:54:23；**boot_id 不变、uptime 连续、K=1、Enforcing、lspd 14367、SystemUI/zygote 正常**，一次成功（软重启 1/1）。
-- **执行策略三项**：`自动（KASLR image 优先，旧候选兜底）`、`旧候选 pick=5 兼容`、`旧 g4 快速（短窗口，基本不黑，成功率低）`。旧 g4 资产（g4k250、launch_probe156.sh、profile-peam00.json、bpfread_abs、keyadd、test_cert.der、kernelsu22v-signed.ko）已内置在 APK `app/assets/g4/`，部署到 `/data/local/tmp/cb1`，`sh launch_probe156.sh` 后轮询 `probe156.out` 的 `all done`；不再需要单独的旧 rootapp APK（Release v2.2 起只有 TideRoot 一个文件）。
+- **执行策略四项**：`自动（KASLR image 优先，旧候选兜底）`、`旧候选 pick=5 兼容`、`旧 g4 快速（短窗口，不黑屏）`、`实验：permissive 策略（仍会黑屏）`。
+  - **旧 g4 快速**：内置 `app/assets/g4/` 7 文件，部署到 `/data/local/tmp/cb1`。2026-12-29/30 修复：每次运行唯一 `dyn_h27_<pid>_<epoch>.txt`（旧固定名被上一发 root 建为 unlabeled 后 shell 写不进）；成功判据收紧为 `probe156.out` 同时含 `all done + ka=0 + ir=0 + mg=0`（不再假成功）；标准激活改为 `$KS debug su` 内 `setsid` 的 detached root 脚本（stop/start zygote + ksud + `ACT_DONE`，不再被 stop zygote 带死）；激活日志写到 App 外部 files 目录（`g4_activate_<N>_<boot6>.log`），`recoverG4InFlight`/`kickWorker` 支持 Shizuku 未运行也本地确认 DONE，不误 reboot。
+  - **实测**：PEAM00 g4 窗口约 8 秒成功，`ksu=1`、Enforcing、zygote/system_server/SystemUI 从开机存活、不黑不重启（g4+不执行激活 2 发成功）；g4+标准激活 boot 不变、K=1、lspd/zygiskd64 起来，外部日志 `G4_ACT_START+ACT_DONE`，App 恢复 DONE。单发约 6/7（86%，1 次 round0 同签名崩）；失败后自动重试累计两发约 98%+，重启后需重新启动 Shizuku 才续跑。
+  - **实验 permissive**：能加载 policy_perm 跑完 W5/W4，但 policy 只能在 W2 root 后的 B 阶段加载，W1→B 约 100 秒 allow-all 仍会杀 App/框架，**不能避免黑屏**；UI/日志已标实验。
+  - **Zygisk Next 1.5.4** 要求 UAPI 7+（KernelSU 3.3.2+）；当前 SukiSU-Nova 3.0.0 LKM 为 UAPI 6，请用 **Zygisk Next 1.5.3**（UAPI 6 可用，LSPosed 正常）。
 - **激活方式**（独立一行，可和执行策略自由组合）：`标准（停/启 zygote，推荐）`、`软重启（ksud soft-reboot）`、`不执行任何操作（只跑 exploit，不激活）`。不执行任何操作模式不启动 watcher、不传 `LSPRIVILEGE_KS`（native 输出 `[auto-activate] skipped (no LSPRIVILEGE_KS)`）、不调 zygote，适合还没装 LSPosed 的用户；成功后状态为 `NO_ACTIVATE`「已加载 KernelSU / 未执行激活操作（LSPosed 未加载）」，不会误报已激活。
 - **防黑屏开关（默认开）**：开始 exploit 前通过 Shizuku 保存并设置 `screen_off_timeout=1800000`、`stay_on_while_plugged_in=7`、`lockscreen.disabled=1`，结束后/下次连接时恢复原值。只能减少息屏/锁屏，不阻止 allow-all 窗口内 zygote/SystemUI 崩溃导致的黑屏；真正短窗口不黑屏方向见 Release 里的旧 g4 快速方案。
 - **本地 ACT_DONE 确认（不依赖 Shizuku）**：当 runlog 成功判据满足、`/data/local/tmp/lspriv/.auto_activate.log` 含独立行 `ACT_DONE` 且本地 `boot_id` 与 attempt 的 `bootIdBefore` 相同，App 直接 `success(DONE)`（日志「本地 ACT_DONE 确认」），不再卡在 `WAIT_SHIZUKU`；Shizuku 连上后再用探针复核。软重启/标准激活都适用。
@@ -86,8 +90,11 @@ dist/tideroot_1.0.apk       已签名成品 APK
 4. 成功后界面显示“已激活 KernelSU + LSPosed”；设备不重启，boot_id 不变。
 
 ## “不黑屏”方向（旧 g4 短窗口快速方案）
-当前 LSPrivilege 链的 allow-all 窗口有 W2/W5/W4 三次 Kernelsnitch 泄漏，约 3–5 分钟，zygote/system_server 会在此期间崩溃导致黑屏；W4 写回只能让系统恢复，不能阻止窗口期黑屏。允许 all 期间 Shizuku shell 无权 `ctl.stop zygote`，提前冻结也做不到。
-旧 g4 链（5~8 轮写 token）把 cred/SELinux 写回/insmod 压在同一个短窗口（秒级~约 60 秒），所以**基本不黑屏**但成功率低、易崩重启（旧版记录 verify250 12 发 1 成 11 崩）。`dist/ksuadapt_rootapp_g4_fast.apk` 是旧快速方案 APK（同一 Release v2.0 附件）；TideRoot 暂未把 g4 短链集成进同一 UI，作为**独立快速方案**提供。下一步若做“不黑 + 高成功率”，需要把 g4k250 + launch_probe156 的短窗口链移植成 TideRoot 的第二执行方案（或做混合短窗口写链）。
+
+当前 LSPrivilege 链的 allow-all 窗口（W1→B）约 105 秒，zygote/system_server 会在此期间崩溃导致黑屏；W4 写回只能让系统恢复，不能阻止窗口期黑屏。permissive policy 只能在 W2 root 后的 B 阶段加载，仍然太晚，因此保留为实验（UI 已标“仍会黑屏”）。
+
+**可用方案是执行策略第三项“旧 g4 快速（短窗口，不黑屏）”**：5~8 轮写 token 压在秒级~约 60 秒短窗口内，实测 PEAM00 约 8 秒完成 root+加载 KernelSU，不黑不重启；支持三种激活方式（标准 detached 激活已验证可加载 LSPosed 并本地日志确认 DONE；不执行任何操作只 root；软重启）。
+**成功率**：g4 窗口单发约 6/7（86%，2026-12-29/30 PEAM00 小样本；1 次崩在旧签名 `rt_mutex_adjust_prio_chain+0x150` round0）；失败后自动重试，两发累计约 98%+、多发接近 100%，但 kernel panic 失败会重启设备，重启后 Shizuku 服务消失，需要用户重新启动 Shizuku 后 App 才自动续跑。CPU5 绑核 A/B（1 成 1 败 1 崩）未优于默认 CPU7，保持默认。
 
 ## 已知限制与成功率
 

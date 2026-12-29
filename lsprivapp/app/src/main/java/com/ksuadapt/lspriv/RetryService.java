@@ -51,6 +51,8 @@ public class RetryService extends Service {
     private static final Pattern LSPD_RE = Pattern.compile("(^|\\s)(lspd|zygiskd64)(\\s|$)");
 
     private final AtomicBoolean workerRunning = new AtomicBoolean(false);
+    /** 窗口期（W1→W5）内 log() 不调 updateNotification（NotificationManager binder），只写本地 EventLog，避免 system_server 卡顿时阻塞 worker。 */
+    private volatile boolean inWindow = false;
     /** 当前进程里 RetryService 是否活着（同进程静态标志；MainActivity.onResume 据此判断要不要重新拉起）。 */
     public static volatile boolean alive = false;
     /** 当前 attempt 的 Shizuku 侧 watcher 进程引用（保持引用避免被回收）。 */
@@ -95,6 +97,7 @@ public class RetryService extends Service {
             EventLog.append(this, "[stop] 收到停止请求（retryActive=false；若在窗口期，不杀远程 lsprivilege 进程）");
             updateNotification();
             h.postDelayed(() -> { try { stopForeground(true); stopSelf(); } catch (Throwable ignored) {} }, 1200);
+            maybeRestoreAntiBlackoutAsync();
             return START_NOT_STICKY;
         }
         EventLog.append(this, "[service] onStart action=" + act
@@ -106,6 +109,7 @@ public class RetryService extends Service {
         if (prefs.retryActive()) {
             kickWorker();
         } else {
+            maybeRestoreAntiBlackoutAsync();
             h.postDelayed(() -> { try { stopForeground(true); stopSelf(); } catch (Throwable ignored) {} }, 600);
         }
         return START_STICKY;
@@ -176,7 +180,17 @@ public class RetryService extends Service {
 
     private void log(String s) {
         EventLog.append(this, s);
-        updateNotification();
+        // 窗口期只写本地文件（EventLog / SharedPreferences），不调 NotificationManager（binder）；窗口结束/finally 再 updateNotification
+        if (!inWindow) updateNotification();
+    }
+
+    /** 本地 /proc PID 快照日志（纯 Java File，不依赖 sh/binder；窗口期内经 log() 只写 EventLog 文件）：tag 例 before / child-root / w5 / vsuccess / after / done / g4-*。 */
+    private void logPidSnapshot(String tag) {
+        try {
+            log("[pid] " + tag + " " + Tune.pidSnapshot());
+        } catch (Throwable t) {
+            log("[pid] " + tag + " snapshot 失败: " + t);
+        }
     }
 
     private void setState(String st) {
@@ -185,8 +199,11 @@ public class RetryService extends Service {
     }
 
     private void kickWorker() {
-        if (!prefs.retryActive()) { updateNotification(); return; }
-        if (ShizukuShell.ready()) {
+        if (!prefs.retryActive()) { maybeRestoreAntiBlackoutAsync(); updateNotification(); return; }
+        // g4 inFlight 且 Shizuku 未就绪也要启动 worker：driveLoop → recoverInFlight → recoverG4InFlight 先本地读 App 外部 files 的唯一激活日志
+        // （命中 G4_ACT_START + 独立行 ACT_DONE → g4Done DONE，不依赖 Shizuku；未命中才设 WAIT_SHIZUKU 保持 inFlight 退出，不会死循环）。
+        // onStartCommand / onResume(ACTION_START) / onBinderReceived 都走 kickWorker，因此 Shizuku 未运行时也能从本地日志直接恢复 DONE。
+        if (ShizukuShell.ready() || (prefs.retryActive() && prefs.inFlight() && "g4".equals(prefs.strategy()))) {
             ensureWorker();
         } else if (ShizukuShell.ping()) {
             setState(Tune.ST_WAIT_PERM);
@@ -210,6 +227,105 @@ public class RetryService extends Service {
 
     private static void sleepQuiet(long ms) {
         try { Thread.sleep(ms); } catch (InterruptedException ignored) {}
+    }
+
+    // ---------------------------------------------------------------- anti-blackout（防黑屏：系统设置临时调整）
+
+    /**
+     * Shizuku 可用且没有 worker 在跑时，异步恢复上次遗留的防黑屏原值（onBinderReceived → kickWorker、onStart、STOP 路径调用；不阻塞主线程）。
+     * 若 worker 正在跑（retryActive=true 或窗口期）这里不调 shell；由 worker 在启动前/结束的 finally 里恢复。
+     */
+    private void maybeRestoreAntiBlackoutAsync() {
+        try {
+            if (!prefs.antiBlackoutSaved()) return;
+            if (workerRunning.get()) return;
+            if (!ShizukuShell.ready()) return;
+            Thread th = new Thread(() -> {
+                try { restoreAntiBlackout(); } catch (Throwable ignored) {}
+                h.post(this::updateNotification);
+            }, "lspriv-ab-restore");
+            th.setDaemon(true);
+            th.start();
+        } catch (Throwable ignored) {}
+    }
+
+    /** 读一个 settings 值（Shizuku shell `settings get <ns> <key>`）；失败返回 null。 */
+    private String settingsGet(String ns, String key) {
+        try {
+            ShizukuShell.Res r = ShizukuShell.sh("settings get " + ns + " " + key, 15);
+            if (r.rc != 0) return null;
+            String out = r.out == null ? "" : r.out.trim();
+            return out.isEmpty() ? null : out;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 应用防黑屏（仅在启动 lspriv 前的安全期调用）：保存三项原值到 Prefs（若尚未保存；不覆盖上次未恢复的原值）
+     * + 设置 screen_off_timeout=1800000 / stay_on_while_plugged_in=7 / lockscreen.disabled=1。
+     */
+    private boolean applyAntiBlackout() {
+        try {
+            if (!prefs.antiBlackoutSaved()) {
+                String oTimeout = settingsGet("system", "screen_off_timeout");
+                String oStay = settingsGet("global", "stay_on_while_plugged_in");
+                String oLock = settingsGet("secure", "lockscreen.disabled");
+                prefs.saveAntiBlackoutOrig(oTimeout, oStay, oLock);
+            }
+            ShizukuShell.Res r = ShizukuShell.sh(
+                    "settings put system screen_off_timeout 1800000; settings put global stay_on_while_plugged_in 7; settings put secure lockscreen.disabled 1; echo AB_DONE=$?", 20);
+            String out = r.out == null ? "" : r.out;
+            if (!out.contains("AB_DONE=0")) {
+                log("[防黑屏] 设置失败: " + (r.all() == null ? "" : r.all()));
+                return false;
+            }
+            log("[防黑屏] 已设置 screen_off_timeout=1800000 / stay_on_while_plugged_in=7 / lockscreen.disabled=1（原值已保存）");
+            return true;
+        } catch (Throwable t) {
+            log("[防黑屏] 设置异常: " + t);
+            return false;
+        }
+    }
+
+    private static void appendRestore(StringBuilder cmd, String ns, String key, String val) {
+        if (cmd.length() > 0) cmd.append("; ");
+        if (val != null && !val.isEmpty() && !"null".equals(val) && val.matches("[0-9A-Za-z_.-]+")) {
+            cmd.append("settings put ").append(ns).append(" ").append(key).append(" ").append(val);
+        } else {
+            cmd.append("settings delete ").append(ns).append(" ").append(key);
+        }
+    }
+
+    /**
+     * 恢复防黑屏原值（仅当 antiBlackoutSaved=true 且 Shizuku 可用；成功后清 saved 并日志 `[防黑屏] 已恢复原设置`）。
+     * 仅可在安全期调用：启动 lspriv 之前、attempt 结束后（worker finally）、或 worker 未运行时的 onStart/binder 回调。
+     */
+    private boolean restoreAntiBlackout() {
+        if (!prefs.antiBlackoutSaved()) return true;
+        if (!ShizukuShell.ready()) return false;
+        try {
+            String t = prefs.antiBlackoutOrigTimeout();
+            String st = prefs.antiBlackoutOrigStay();
+            String l = prefs.antiBlackoutOrigLock();
+            StringBuilder cmd = new StringBuilder();
+            appendRestore(cmd, "system", "screen_off_timeout", t);
+            appendRestore(cmd, "global", "stay_on_while_plugged_in", st);
+            appendRestore(cmd, "secure", "lockscreen.disabled", l);
+            cmd.append("; echo AB_RESTORE=$?");
+            ShizukuShell.Res r = ShizukuShell.sh(cmd.toString(), 20);
+            String out = r.out == null ? "" : r.out;
+            if (!out.contains("AB_RESTORE=0")) {
+                log("[防黑屏] 恢复失败（保留原值待下次重试）: " + (r.all() == null ? "" : r.all()));
+                return false;
+            }
+            prefs.clearAntiBlackoutSaved();
+            log("[防黑屏] 已恢复原设置");
+            return true;
+        } catch (Throwable t) {
+            log("[防黑屏] 恢复异常: " + t);
+            return false;
+        }
     }
 
     private int readBootCountLocal() {
@@ -263,7 +379,7 @@ public class RetryService extends Service {
         }
     }
 
-    private static Verdict analyzeFile(File f) {
+    private static Verdict analyzeFile(File f, boolean permissive) {
         Verdict v = new Verdict();
         String txt = readAll(f);
         if (txt.isEmpty()) return v;
@@ -271,6 +387,9 @@ public class RetryService extends Service {
         v.write1Failed = txt.contains("Write 1 failed");
         v.childRoot = txt.contains("child is root!");
         v.w4 = txt.contains("[W4]");
+        // permissive（不黑屏）策略：runlog 可能没有最后 rc=0（成功链日志到 [auto-activate] skipped 为止）；
+        // 只要含 `W5 complete: KernelSU loaded`（或 `[W5] KernelSU module loaded and SELinux restored`）且 `W4: result=1` 即算 W5 成功；其它策略保持原判据。
+        boolean permW5 = (txt.contains("W5 complete: KernelSU loaded") || txt.contains("KernelSU module loaded and SELinux restored")) && txt.contains("W4: result=1");
         String[] ls = txt.split("\\r?\\n");
         String last = "";
         for (int i = ls.length - 1; i >= 0; i--) {
@@ -280,7 +399,8 @@ public class RetryService extends Service {
             try { v.rc = Integer.parseInt(last.substring(3).trim()); } catch (Throwable ignored) {}
         }
         // 成功判据：只要看到 W5 complete 就算成功（rc 行可能因包装 sh 被 LMK 杀掉而永远不落盘；rc 非 0 仍算失败）
-        v.success = v.w5 && (v.rc == null || v.rc == 0);
+        // permissive：permW5（W5 标记 + W4: result=1）即成功，不要求 rc=0；其它策略保持原判据。
+        v.success = (permissive && permW5) || (v.w5 && (v.rc == null || v.rc == 0));
         return v;
     }
 
@@ -351,7 +471,56 @@ public class RetryService extends Service {
         prefs.setInFlight(false);
         prefs.setRetryActive(false);
         setState(Tune.ST_DONE);
-        log("[✓] attempt " + N + " 完成：KernelSU + LSPosed 已激活（pick=" + Tune.pickFor(N) + "），未重启设备");
+        prefs.setConfirmSource("probe");
+        log("[✓] attempt " + N + " 完成：KernelSU + LSPosed 已激活（pick=" + Tune.pickFor(N) + "，探针确认），未重启设备");
+        logPidSnapshot("done");
+    }
+
+    /** 本地 boot_id 与开始时相同（同一 boot；两者都非空）。 */
+    private static boolean sameLocalBoot(String bootBefore) {
+        String bid = readBootIdLocal();
+        return !bid.isEmpty() && bootBefore != null && !bootBefore.isEmpty() && bid.equals(bootBefore);
+    }
+
+    /**
+     * 本地成功判据（不依赖 Shizuku）：runlog 满足 W5 成功判据 + /data/local/tmp/lspriv/.auto_activate.log 有独立行 ACT_DONE
+     * + 同一 boot_id → 置 DONE（确认来源=local）并返回 true。软重启后 Shizuku 掉了也能直接 DONE。
+     */
+    private boolean localConfirmed(int N, String bootBefore) {
+        try {
+            final boolean perm = "permissive".equals(prefs.strategy());
+            File ext = getExternalFilesDir(null);
+            File runlog = ext == null ? null : new File(ext, "run_" + N + ".log");
+            Verdict v = analyzeFile(runlog, perm);
+            if (!v.success) return false;
+            if (!Tune.localActivateDone()) return false;
+            if (!sameLocalBoot(bootBefore)) return false;
+            localSuccess(N);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 本地 ACT_DONE 确认成功（不依赖 Shizuku）：置 DONE；Shizuku 未运行/未探测时日志注明。 */
+    private void localSuccess(int N) {
+        boolean shizukuReady = ShizukuShell.ready();
+        prefs.setInFlight(false);
+        prefs.setRetryActive(false);
+        setState(Tune.ST_DONE);
+        prefs.setConfirmSource("local");
+        log("[✓] attempt " + N + " 完成：KernelSU + LSPosed 已激活（本地 ACT_DONE 确认" + (shizukuReady ? "" : "，Shizuku 未运行/未探测") + "），未重启设备");
+        logPidSnapshot("done");
+    }
+
+    /** mode=none 的 exploit 成功：KernelSU 已加载，按设置不执行任何激活（不 probe / 不等 ACT_DONE / 不停启 zygote）。 */
+    private void noActivateSuccess(int N) {
+        prefs.setInFlight(false);
+        prefs.setRetryActive(false);
+        setState(Tune.ST_NO_ACTIVATE);
+        prefs.setConfirmSource("none");
+        log("[✓] exploit 完成：KernelSU 已加载，按设置未执行激活操作（未停/启 zygote，LSPosed 未加载）");
+        logPidSnapshot("done");
     }
 
     // ---------------------------------------------------------------- main loop
@@ -380,11 +549,18 @@ public class RetryService extends Service {
                 if (bootNow.isEmpty()) { setState(Tune.ST_WAIT_SHIZUKU); return; }
                 int ksu = ShizukuShell.ksuCount();
                 int pick = Tune.pickFor(N);
-                int bc = readBootCountLocal();
+                // 窗口期判重启以本地 boot_id 为主：只有 local boot_id 读不到时才读 BOOT_COUNT（Settings.Global binder；避免 system_server 卡顿阻塞 worker）
+                String localBidPre = readBootIdLocal();
+                int bc = localBidPre.isEmpty() ? readBootCountLocal() : -1;
 
                 // 当前 boot 已经加载 kernelsu：成功 boot，不跑 exploit、不重启，只做激活/验证
                 if (ksu > 0) {
                     prefs.beginAttempt(N, pick, bootNow, System.currentTimeMillis(), bc);
+                    if ("none".equals(prefs.activationMode())) {
+                        log("[已 root] boot=" + Tune.shortBoot(bootNow) + " 已加载 kernelsu；mode=none → 不执行激活操作");
+                        noActivateSuccess(N);
+                        return;
+                    }
                     log("[已 root] boot=" + Tune.shortBoot(bootNow) + " 已加载 kernelsu；跳过 exploit，直接激活/验证");
                     int r = activateAndProbe(N, bootNow);
                     if (r == R_CONTINUE) continue;
@@ -394,6 +570,13 @@ public class RetryService extends Service {
                 prefs.beginAttempt(N, pick, bootNow, System.currentTimeMillis(), bc);
             log("=== attempt " + N + "/" + max + " · pick=" + pick + " · boot=" + Tune.shortBoot(bootNow)
                     + " · local_boot=" + Tune.shortBoot(readBootIdLocal()) + " ===");
+
+                // ---- 策略：g4（旧 g4 快速）走独立路径：不复用 lspriv 的部署/watcher/runCommand/auto-activate ----
+                if ("g4".equals(prefs.strategy())) {
+                    int gr = runG4Attempt(N, bootNow, bc);
+                    if (gr == R_CONTINUE) continue;
+                    return;
+                }
 
                 // ---- 1) 部署 ----
                 setState(Tune.ST_DEPLOY);
@@ -406,6 +589,24 @@ public class RetryService extends Service {
                 }
                 if (!prefs.retryActive()) { log("[stop] 部署完成，用户已停止，不启动 exploit"); setState(Tune.ST_STOPPED); return; }
                 if (!ShizukuShell.ready()) { setState(Tune.ST_WAIT_SHIZUKU); return; }
+
+                // ---- permissive（不黑屏）：额外部署 wrapper/libselfattr/policy_perm；每次 attempt 生成唯一 marker ID ----
+                // 唯一 id（只含 A-Za-z0-9._-）：新库/wrapper 读 LSPRIVILEGE_PERM_ID，用 .policy_loaded_<id>/.policy_load_<id>.log，避免旧 root 遗留 marker 被读到。
+                String permId = "";
+                if ("permissive".equals(prefs.strategy())) {
+                    permId = newPermId(N, bootNow);
+                    log("[perm] id=" + permId);
+                    if (!Deployer.deployPermExtras(this)) {
+                        log("[!] permissive 额外部署失败，停止自动重试（retryActive=false）；检查后重新点开始");
+                        prefs.setInFlight(false);
+                        prefs.setRetryActive(false);
+                        setState(Tune.ST_ERROR);
+                        return;
+                    }
+                    // 旧 marker 清理仅尽力而为（日志记录 rc，不因 rm 失败阻止启动）：旧 .policy_loaded 不再被新库使用（新库按 LSPRIVILEGE_PERM_ID 用唯一路径）
+                    ShizukuShell.Res dm = ShizukuShell.sh("rm -f '" + Tune.POLICY_LOADED_MARKER + "' '" + Tune.POLICY_LOAD_LOG + "' '" + Tune.SELFATTR_LOG + "' '" + Tune.SELFATTR_LOADED + "'", 20);
+                    log("[perm] 已清理旧 marker（.policy_loaded/.policy_load.log/.selfattr.log/.selfattr.loaded）rc=" + dm.rc + "（仅尽力清理旧标记；新库用 .policy_loaded_" + permId + "/.policy_load_" + permId + ".log，不影响本次 attempt）");
+                }
 
                 // ---- 2) 写 pick ----
                 ShizukuShell.Res wp = ShizukuShell.sh("echo " + pick + " > " + Tune.PICK_FILE + " && cat " + Tune.PICK_FILE, 20);
@@ -441,6 +642,43 @@ public class RetryService extends Service {
                 // 不要 runlog.delete()：保留 shell 刚创建的 runlog（内容 "ok"），watcher 启动第一轮就要读它；
                 // mksh 下 `done < "$LOG"` 重定向失败会让 watcher 直接退出（真机保护 watcher errno=2 的根因）。
                 // lspriv 启动时的 `> runlog` 会自己截断覆盖。
+                // ---- 防黑屏：启动 lspriv 前（安全期，与激活方式无关，none 模式同样生效；窗口期绝不调 shell）----
+                // 上次遗留未恢复的原值先恢复一次（此时 Shizuku 可用）；然后按当前开关保存原值并设置。
+                if (prefs.antiBlackoutSaved()) restoreAntiBlackout();
+                if (prefs.antiBlackout()) applyAntiBlackout();
+
+                // ---- 激活方式：zygote（标准，默认）/ soft（软重启）/ none（不执行任何激活操作，只跑 exploit）----
+                String pm = prefs.activationMode();
+                String actMode = "none".equals(pm) ? "none" : ("soft".equals(pm) ? "soft" : "zygote");
+                if ("soft".equals(actMode)) {
+                    // 软重启：启动 lspriv 前（此刻在安全期，窗口期不调 shell）把 wrapper 写到 activate_soft.sh 并 chmod 755，
+                    // 随后 runCommand 的 LSPRIVILEGE_KS 指向该 wrapper（native 父进程自激活会 execl wrapper 并把标准脚本喂到 stdin）。
+                    try {
+                        ShizukuShell.sh("rm -f '" + Tune.SOFT_ACTIVATE_WRAPPER + "'", 20);
+                        ShizukuShell.writePipe(Tune.SOFT_ACTIVATE_WRAPPER, Tune.SOFT_ACTIVATE_WRAPPER_SCRIPT.getBytes(StandardCharsets.UTF_8));
+                    } catch (Throwable t) {
+                        log("[activate] 写 activate_soft.sh 失败: " + t);
+                        prefs.setInFlight(false);
+                        prefs.setRetryActive(false);
+                        setState(Tune.ST_ERROR);
+                        return;
+                    }
+                    ShizukuShell.Res ach = ShizukuShell.sh("chmod 755 '" + Tune.SOFT_ACTIVATE_WRAPPER + "' && test -x '" + Tune.SOFT_ACTIVATE_WRAPPER + "'; echo SOFT_WRAPPER_RC=$?", 20);
+                    if (ach.out == null || !ach.out.contains("SOFT_WRAPPER_RC=0")) {
+                        log("[activate] chmod/校验 activate_soft.sh 失败: " + ach.all());
+                        prefs.setInFlight(false);
+                        prefs.setRetryActive(false);
+                        setState(Tune.ST_ERROR);
+                        return;
+                    }
+                    log("[activate] mode=soft（ksud soft-reboot wrapper）");
+                } else if ("none".equals(actMode)) {
+                    log("[activate] mode=none（不执行任何激活操作：不启动 watcher、不传 LSPRIVILEGE_KS、不调 zygote）");
+                } else {
+                    log("[activate] mode=zygote（stop/start zygote）");
+                }
+
+                if (!"none".equals(actMode)) {
                 // ---- watcher：Shizuku 侧独立激活（App 进程被 LMK 杀了也能在 W5 后自动激活） ----
                 File marker = new File(ext, "watch_activate_" + N + ".log");
                 if (marker.exists()) marker.delete();
@@ -471,6 +709,7 @@ public class RetryService extends Service {
                     watchProc = null;
                     log("[watcher] 启动失败（不致命，App 存活时仍会 fallback runActivate）: " + tw);
                 }
+                } // end if (!none)：none 模式不写脚本、不启动 watcher（避免 watcher 跑激活脚本）
                 // CPU 核心组：自动 = 每 attempt 启动前由 App 自己 Java 读 /proc/self/status 的 Cpus_allowed_list（不调 shell）；手动 = 预设
                 int mainCpu = prefs.mainCpu();
                 int consumerCpu = prefs.consumerCpu();
@@ -483,11 +722,14 @@ public class RetryService extends Service {
                 } else {
                     log("[cpu] main=" + mainCpu + " consumer=" + consumerCpu + "（本 attempt 生效）");
                 }
-                String strategy = "memstart".equals(prefs.strategy()) ? "memstart" : "auto";
-                log("[strategy] " + ("memstart".equals(strategy) ? "memstart（旧候选 pick=5 兼容模式，跳过 KASLR）" : "auto（KASLR image 优先，旧候选兜底）"));
-                String cmd = Tune.runCommand(runlog.getAbsolutePath(), mainCpu, consumerCpu, strategy);
+                String strategy = prefs.strategy();
+                final boolean perm = "permissive".equals(strategy);
+                log("[strategy] " + ("memstart".equals(strategy) ? "memstart（旧候选 pick=5 兼容模式，跳过 KASLR）" : ("g4".equals(strategy) ? "g4（旧 g4 快速，短窗口）" : ("permissive".equals(strategy) ? "实验：permissive 策略（仍会黑屏；LD_PRELOAD=libselfattr.so + policy_perm，主 binary lspriv_bin_346a3191，LSPRIVILEGE_STRATEGY=auto）" : "auto（KASLR image 优先，旧候选兜底）"))));
+                if (perm) log("[perm] permissive 策略启动：id=" + permId + " · LD_PRELOAD=" + Tune.DEVICE_DIR + "/libselfattr.so · LSPRIVILEGE_PERM_ID=" + permId + " · 主 binary " + Tune.REMOTE_LSPRIVILEGE + " · wrapper bpfread_abs→bpfread_abs.bin");
+                String cmd = Tune.runCommand(runlog.getAbsolutePath(), mainCpu, consumerCpu, strategy, actMode, permId);
                 setState(Tune.ST_RUNNING);
                 long t0 = SystemClock.uptimeMillis();
+                logPidSnapshot("before"); // 启动 lspriv 前：本地 /proc PID 快照（不依赖 sh/binder）
                 ShizukuRemoteProcess proc;
                 try {
                     proc = Shizuku.newProcess(new String[]{"sh", "-c", cmd}, null, null);
@@ -497,6 +739,7 @@ public class RetryService extends Service {
                     if (r == R_CONTINUE) continue;
                     return;
                 }
+                inWindow = true; // 进入 exploit 窗口（W1→W5）：循环内只读本地 boot_id/runlog，里程碑日志只写本地文件，不调 binder
                 log("[窗口] lsprivilege 已启动（后台，.watch.pid=lspriv PID，rooted child 的 W 命令会保护父进程）；RUNLOG=" + runlog.getAbsolutePath());
                 log("[窗口] W1→W4 完成前不调用 Shizuku shell，只用 Java 读 RUNLOG（每 1s）");
 
@@ -509,21 +752,22 @@ public class RetryService extends Service {
                         setState(Tune.ST_STOPPED);
                         return;
                     }
-                    v = analyzeFile(runlog);
+                    v = analyzeFile(runlog, perm);
                     long el = SystemClock.uptimeMillis() - t0;
-                    if (v.childRoot && !loggedChild) { loggedChild = true; log("[窗口] 里程碑 child is root! (" + (el / 1000) + "s)"); }
+                    if (v.childRoot && !loggedChild) { loggedChild = true; log("[窗口] 里程碑 child is root! (" + (el / 1000) + "s)"); logPidSnapshot("child-root"); }
                     if (v.w4 && !loggedW4) { loggedW4 = true; log("[窗口] 里程碑 [W4] 出现 (" + (el / 1000) + "s)"); }
-                    if (v.w5 && !loggedW5) { loggedW5 = true; log("[窗口] 里程碑 W5 complete (" + (el / 1000) + "s)"); }
+                    if (v.w5 && !loggedW5) { loggedW5 = true; log("[窗口] 里程碑 W5 complete (" + (el / 1000) + "s)"); logPidSnapshot("w5"); }
                     if (v.write1Failed && !loggedWrite1) { loggedWrite1 = true; log("[窗口] 出现 Write 1 failed (" + (el / 1000) + "s)"); }
                     if (v.w5 && v.rc == null) {
                         // W5 已出现但 rc 行还没落盘：给 2s 尽量让它落盘（只读本地文件），然后按 W5 直接判成功
                         log("[窗口] 已看到 W5 complete，未见 rc 行；等 2s 让 rc 落盘后按 W5 判成功 (" + (el / 1000) + "s)");
                         sleepQuiet(2000);
-                        v = analyzeFile(runlog);
+                        v = analyzeFile(runlog, perm);
                         el = SystemClock.uptimeMillis() - t0;
                     }
                     if (v.success) {
                         log("[成功] RUNLOG 判据满足（W5" + (v.rc != null ? " + rc=0" : "，无 rc 行") + "），耗时 " + (el / 1000) + "s");
+                        logPidSnapshot("vsuccess");
                         break;
                     }
                     if (v.rc != null) {
@@ -532,10 +776,11 @@ public class RetryService extends Service {
                     }
                     String localBid = readBootIdLocal();
                     boolean bidChanged = !localBid.isEmpty() && !localBid.equals(bootNow);
-                    int bcNow = readBootCountLocal();
-                    boolean bcChanged = bc >= 0 && bcNow >= 0 && bcNow != bc;
-                    // boot_id 为唯一判据；只有 local boot_id 读不到时才用 BOOT_COUNT fallback（软重启也会涨 BC）
-                    if (bidChanged || (localBid.isEmpty() && bcChanged)) {
+                    // 窗口轮询内只读本地文件（/proc/.../boot_id + runlog）：local boot_id 可读时绝不调用 readBootCountLocal()（Settings.Global binder 在 system_server 卡顿时会阻塞 worker）；
+                    // 只有 local boot_id 读不到时才用 BOOT_COUNT fallback（软重启也会涨 BC）
+                    int bcNow = localBid.isEmpty() ? readBootCountLocal() : -1;
+                    boolean bcChanged = localBid.isEmpty() && bc >= 0 && bcNow >= 0 && bcNow != bc;
+                    if (bidChanged || bcChanged) {
                         log("[失败] 窗口期内检测到设备重启（local boot_id=" + Tune.shortBoot(localBid) + " vs 开始时 " + Tune.shortBoot(bootNow)
                                 + (bidChanged ? "" : "；BOOT_COUNT " + bc + " → " + bcNow) + "）");
                         localReboot = true;
@@ -548,12 +793,18 @@ public class RetryService extends Service {
                     }
                     sleepQuiet(1000);
                 }
+                inWindow = false; // 窗口结束：恢复 updateNotification（binder）
+                logPidSnapshot("after"); // 窗口结束：本地 /proc PID 快照
 
                 if (localReboot) {
                     if (!advanceAttempt(N)) return;
                     continue; // 新 boot，外层继续下一 attempt（Shizuku 不可用会转 WAIT_SHIZUKU）
                 }
                 if (v.success) {
+                    // mode=none：只跑 exploit，不激活（不调 activateAndProbe/probe、不等 ACT_DONE）→ ST_NO_ACTIVATE
+                    if ("none".equals(prefs.activationMode())) { noActivateSuccess(N); return; }
+                    // 本地判据（runlog W5 + .auto_activate.log ACT_DONE + 同一 boot）→ 不依赖 Shizuku 直接 DONE
+                    if (localConfirmed(N, bootNow)) return;
                     int r = activateAndProbe(N, bootNow);
                     if (r == R_CONTINUE) continue;
                     return;
@@ -567,6 +818,11 @@ public class RetryService extends Service {
             setState(Tune.ST_ERROR);
         } finally {
             workerRunning.set(false);
+            inWindow = false;
+            // 任何结束路径（DONE / NO_ACTIVATE / ERROR / STOPPED / 放弃）：Shizuku 可用时恢复防黑屏原值；不可用则保留 saved 待下次连接/onStart 恢复
+            try {
+                if (!prefs.retryActive() && prefs.antiBlackoutSaved()) restoreAntiBlackout();
+            } catch (Throwable ignored) {}
             updateNotification();
             if (!prefs.retryActive()) {
                 h.postDelayed(() -> { try { stopForeground(true); stopSelf(); } catch (Throwable ignored) {} }, 300);
@@ -579,12 +835,16 @@ public class RetryService extends Service {
     private int recoverInFlight() {
         int N = prefs.attemptNo();
         String bootBefore = prefs.bootIdBefore();
+        // g4 策略：不复用 lspriv runlog 恢复，按 probe156.out 判 all done
+        if ("g4".equals(prefs.strategy())) return recoverG4InFlight(N, bootBefore);
+        final boolean perm = "permissive".equals(prefs.strategy());
         File ext = getExternalFilesDir(null);
         File runlog = ext == null ? null : new File(ext, "run_" + N + ".log");
         int bcSaved = prefs.bootCount();
-        int bcNow = readBootCountLocal();
-        boolean bcChanged = bcSaved >= 0 && bcNow >= 0 && bcNow != bcSaved;
         String localBid = readBootIdLocal();
+        // local boot_id 可读时不调 readBootCountLocal()（Settings.Global binder）；仅读不到时才用 BOOT_COUNT fallback
+        int bcNow = localBid.isEmpty() ? readBootCountLocal() : -1;
+        boolean bcChanged = localBid.isEmpty() && bcSaved >= 0 && bcNow >= 0 && bcNow != bcSaved;
         boolean bidChanged = !localBid.isEmpty() && !bootBefore.isEmpty() && !localBid.equals(bootBefore);
         // boot_id 为唯一判据；只有 local boot_id 读不到时才用 BOOT_COUNT fallback（软重启也会涨 BOOT_COUNT）
         boolean localReboot = bidChanged || (localBid.isEmpty() && bcChanged);
@@ -603,7 +863,7 @@ public class RetryService extends Service {
             return R_CONTINUE;
         }
 
-        Verdict v = analyzeFile(runlog);
+        Verdict v = analyzeFile(runlog, perm);
         long started = prefs.windowStartedWall();
         long elapsed = started > 0 ? System.currentTimeMillis() - started : 0;
 
@@ -613,15 +873,16 @@ public class RetryService extends Service {
             log("[恢复] 窗口可能仍在进行：只读本地 RUNLOG 继续等待（已 " + (elapsed / 1000) + "s / 上限 " + (Tune.WINDOW_TIMEOUT_MS / 1000) + "s）");
             while (true) {
                 if (!prefs.retryActive()) { setState(Tune.ST_STOPPED); return R_STOP; }
-                v = analyzeFile(runlog);
+                v = analyzeFile(runlog, perm);
                 elapsed = System.currentTimeMillis() - started;
                 if (v.success || v.rc != null) break;
                 if (elapsed >= Tune.WINDOW_TIMEOUT_MS) { v.timeout = true; break; }
                 String bid2 = readBootIdLocal();
                 boolean bid2Changed = !bid2.isEmpty() && !bootBefore.isEmpty() && !bid2.equals(bootBefore);
-                int bc2 = readBootCountLocal();
-                boolean bc2Changed = bcSaved >= 0 && bc2 >= 0 && bc2 != bcSaved;
-                if (bid2Changed || (bid2.isEmpty() && bc2Changed)) {
+                // 等待循环内只读本地 boot_id：读得到时不调 Settings binder；读不到才 fallback BOOT_COUNT
+                int bc2 = bid2.isEmpty() ? readBootCountLocal() : -1;
+                boolean bc2Changed = bid2.isEmpty() && bcSaved >= 0 && bc2 >= 0 && bc2 != bcSaved;
+                if (bid2Changed || bc2Changed) {
                     log("[恢复] 等待期间检测到设备重启（" + (bid2Changed ? "local boot_id=" + Tune.shortBoot(bid2) + " vs " + Tune.shortBoot(bootBefore) : "BOOT_COUNT " + bcSaved + " → " + bc2) + "）");
                     if (!advanceAttempt(N)) return R_STOP;
                     if (!ShizukuShell.ready()) {
@@ -637,10 +898,22 @@ public class RetryService extends Service {
         // 有 W5 但还没看到 rc：给 2s 让 rc 尽量落盘（只读本地文件），然后按 W5 判成功
         if (v.w5 && v.rc == null) {
             sleepQuiet(2000);
-            v = analyzeFile(runlog);
+            v = analyzeFile(runlog, perm);
         }
 
         if (v.success) {
+            // mode=none：只跑 exploit 不激活 → runlog W5 成功 + 同 boot → 直接 ST_NO_ACTIVATE（不要求 Shizuku/ACT_DONE）
+            if ("none".equals(prefs.activationMode()) && sameLocalBoot(bootBefore)) {
+                log("[恢复] RUNLOG 已满足成功判据且 mode=none（同一 boot）→ 按设置不执行激活");
+                noActivateSuccess(N);
+                return R_STOP;
+            }
+            // 本地成功判据（不依赖 Shizuku）：runlog W5 + .auto_activate.log 独立行 ACT_DONE + 同一 boot_id → 直接 DONE，不等 Shizuku
+            if (Tune.localActivateDone() && sameLocalBoot(bootBefore)) {
+                log("[✓] 本地日志确认 ACT_DONE（同一 boot，不依赖 Shizuku）");
+                localSuccess(N);
+                return R_STOP;
+            }
             if (!ShizukuShell.ready()) {
                 setState(ShizukuShell.ping() ? Tune.ST_WAIT_PERM : Tune.ST_WAIT_SHIZUKU);
                 return R_STOP;
@@ -658,6 +931,459 @@ public class RetryService extends Service {
 
         String reason = v.timeout ? ("超时(" + (Tune.WINDOW_TIMEOUT_MS / 1000) + "s，恢复判定)") : (v.rc != null ? ("rc=" + v.rc) : "窗口未完成（恢复判定）");
         return handleFailure(N, bootBefore, reason);
+    }
+
+    /**
+     * permissive 每次 attempt 唯一 marker ID（只含 A-Za-z0-9._-）：a<attempt>_<boot前6位>_<epoch秒>_<随机4hex>。
+     * 不复用旧 id：旧 root 遗留的 .policy_loaded=1 在重启后 label unlabeled 清不掉，新库在 constructor 读到会让父进程提前重置 SID；唯一 id 让每次 attempt 用全新 marker。
+     */
+    private static String newPermId(int N, String bootNow) {
+        StringBuilder sb = new StringBuilder();
+        String b = Tune.shortBoot(bootNow == null ? "" : bootNow);
+        for (int i = 0; i < b.length(); i++) {
+            char c = b.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) sb.append(c);
+        }
+        String bs = sb.length() > 6 ? sb.substring(0, 6) : sb.toString();
+        if (bs.isEmpty()) bs = "noboot";
+        long epoch = System.currentTimeMillis() / 1000L;
+        String rnd = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 4);
+        return ("a" + N + "_" + bs + "_" + epoch + "_" + rnd).replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    // ---------------------------------------------------------------- g4（旧 g4 快速：独立路径，不复用 lspriv）
+
+    /**
+     * g4 策略单次 attempt（独立于 lspriv 路径；不启动 lspriv watcher）：
+     * 安全期：防黑屏 apply → 部署 7 个 g4 资产到 /data/local/tmp/cb1 → 启动 launch_probe156.sh
+     * → 轮询 probe156.out（每 2.5s 经 Shizuku cat；App 每轮读本地 boot_id；最长约 150s）。
+     * boot_id 变（整机重启/崩溃）→ [g4] 失败：boot_id 变化（advanceAttempt + R_CONTINUE，不在同 boot 重试）；
+     * probe156.out 含 all done 且含 ka=0、ir=0、mg=0（三项全通过）且 boot_id 未变 → 按当前激活方式收尾（none→NO_ACTIVATE；zygote/soft→激活脚本 + 探针/本地 ACT_DONE 确认）；
+     * 只看到 all done 但缺/不等于 ka=0/ir=0/mg=0 → [g4] all done 但 ka/ir/mg 校验未通过（不可误报成功）→ g4HandleFailure；
+     * 超时/启动失败 → 保守失败（g4HandleFailure：同 boot → advanceAttempt + reboot；boot 已变 → 直接下一 attempt）。
+     */
+    private int runG4Attempt(int N, String bootNow, int bc) {
+        log("[g4] 开始：旧 g4 快速方案（profile=peam00，短窗口）");
+        // 安全期：防黑屏（与策略/激活方式无关）
+        if (prefs.antiBlackoutSaved()) restoreAntiBlackout();
+        if (prefs.antiBlackout()) applyAntiBlackout();
+        setState(Tune.ST_DEPLOY);
+        if (!Deployer.deployG4(this)) {
+            log("[!] g4 部署失败，停止自动重试（retryActive=false）；检查后重新点开始");
+            prefs.setInFlight(false);
+            prefs.setRetryActive(false);
+            setState(Tune.ST_ERROR);
+            return R_STOP;
+        }
+        if (!prefs.retryActive()) { log("[stop] g4 部署完成，用户已停止，不启动 exploit"); setState(Tune.ST_STOPPED); return R_STOP; }
+        if (!ShizukuShell.ready()) {
+            setState(ShizukuShell.ping() ? Tune.ST_WAIT_PERM : Tune.ST_WAIT_SHIZUKU);
+            return R_STOP;
+        }
+        setState(Tune.ST_RUNNING);
+        logPidSnapshot("g4-before"); // g4 启动前：本地 /proc PID 快照
+        try {
+            ShizukuShell.Res lr = ShizukuShell.sh("cd /data/local/tmp/cb1 && sh launch_probe156.sh > /data/local/tmp/cb1/launch.log 2>&1", 30);
+            log("[g4] launched profile=peam00" + (lr.rc == 0 ? "" : "（launch rc=" + lr.rc + " " + lr.all() + "）"));
+        } catch (Throwable t) {
+            log("[g4] 启动异常: " + t);
+            return g4HandleFailure(N, bootNow, "g4 启动异常: " + t);
+        }
+        // 轮询 probe156.out：每轮本地读 boot_id（不调 shell）；Shizuku cat probe156.out；最长约 150s
+        long t0 = SystemClock.uptimeMillis();
+        long deadline = t0 + 150_000L;
+        boolean g4ok = false;
+        int round = 0;
+        while (true) {
+            if (!prefs.retryActive()) { log("[stop] 用户停止；g4 等待退出（不杀 g4k250 进程）"); setState(Tune.ST_STOPPED); return R_STOP; }
+            round++;
+            String lb = readBootIdLocal();
+            boolean lbChanged = !lb.isEmpty() && !bootNow.isEmpty() && !lb.equals(bootNow);
+            // g4 轮询：local boot_id 可读时不调 readBootCountLocal()（Settings.Global binder）；仅读不到才 fallback BOOT_COUNT
+            int bcNow = lb.isEmpty() ? readBootCountLocal() : -1;
+            boolean bcChanged = lb.isEmpty() && bc >= 0 && bcNow >= 0 && bcNow != bc;
+            if (lbChanged || bcChanged) {
+                log("[g4] 失败：boot_id 变化（local " + Tune.shortBoot(lb) + " vs 开始时 " + Tune.shortBoot(bootNow) + "）");
+                if (!advanceAttempt(N)) return R_STOP;
+                return R_CONTINUE; // 新 boot，下一 attempt（不在同 boot 重试）
+            }
+            try {
+                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/probe156.out 2>/dev/null", 20);
+                String out = pr.out == null ? "" : pr.out;
+                if (out.contains("all done")) {
+                    // g4 成功判据：all done 且 ka=0、ir=0、mg=0 全通过（keyadd / insmod / grep kernelsu 均成功）；缺任一项不得误报成功
+                    boolean ka = out.contains("ka=0"), ir = out.contains("ir=0"), mg = out.contains("mg=0");
+                    if (ka && ir && mg) {
+                        g4ok = true;
+                        log("[g4] probe156.out 校验通过：all done + ka=0 + ir=0 + mg=0");
+                        break;
+                    }
+                    log("[g4] all done 但 ka/ir/mg 校验未通过（不可误报成功）：ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "；tail: " + lastLines(out, 3));
+                    return g4HandleFailure(N, bootNow, "all done 但 ka/ir/mg 校验未通过（ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "）");
+                }
+                if (round == 1 || round % 8 == 0) {
+                    log("[g4] 等待 probe156.out 的 all done（第 " + round + " 轮，" + ((SystemClock.uptimeMillis() - t0) / 1000) + "s，tail: " + lastLines(out, 2) + "）");
+                }
+            } catch (Throwable t) {
+                if (round == 1) log("[g4] 读 probe156.out 异常（继续等）: " + t);
+            }
+            if (SystemClock.uptimeMillis() - t0 >= 150_000L) break;
+            sleepQuiet(2500);
+        }
+        if (!g4ok) {
+            return g4HandleFailure(N, bootNow, "超时（150s 内 probe156.out 未出现 all done）");
+        }
+        // 成功前再确认本地 boot_id 未变
+        String lb2 = readBootIdLocal();
+        if (!lb2.isEmpty() && !bootNow.isEmpty() && !lb2.equals(bootNow)) {
+            log("[g4] 失败：boot_id 变化（local " + Tune.shortBoot(lb2) + " vs 开始时 " + Tune.shortBoot(bootNow) + "）");
+            if (!advanceAttempt(N)) return R_STOP;
+            return R_CONTINUE;
+        }
+        log("[g4] 成功：probe156.out 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
+        logPidSnapshot("g4-after");
+        return g4AfterExploitSuccess(N, bootNow);
+    }
+
+    /**
+     * g4 in-flight 恢复（App 被杀 / BOOT_COMPLETED 重拉服务 / Shizuku 重连后）：不复用 lspriv runlog。
+     * 顺序（高优，避免在读到激活日志前误判超时而自己 reboot）：
+     *  ① 任何超时判失败之前：App Java 本地读本次唯一激活日志（zygote: g4_activate_<N>_<boot6>.log 需 G4_ACT_START + 独立行 ACT_DONE；
+     *     soft: g4_soft_activate_<N>_<boot6>.log 需独立行 ACT_DONE）+ sameLocalBoot → g4Done(N,"g4_actlog") 直接 DONE（不依赖 Shizuku，Shizuku 未 ready 也先做）；
+     *  ② 本地日志未完成但 Shizuku ready 且 probe156.out 通过 all done + ka=0 + ir=0 + mg=0 + sameLocalBoot → g4ResumeAfterExploit（激活已开始则只等确认、不重复执行）；
+     *  ③ 以上都不成立才看超时（started>0 && now-started>=150s → g4HandleFailure 超时）；Shizuku 未 ready 且无本地 ACT_DONE → 保持 WAIT_SHIZUKU/inFlight，不判超时。
+     */
+    private int recoverG4InFlight(int N, String bootBefore) {
+        String lb = readBootIdLocal();
+        log("[g4][恢复] 发现未决 g4 attempt " + N + "（boot=" + Tune.shortBoot(bootBefore) + "，local boot_id=" + (lb.isEmpty() ? "?" : lb) + "）");
+        if (!lb.isEmpty() && !bootBefore.isEmpty() && !lb.equals(bootBefore)) {
+            log("[g4][恢复] boot_id 已变（设备已重启）→ 本 attempt 作废，直接下一 attempt");
+            if (!advanceAttempt(N)) return R_STOP;
+            return R_CONTINUE;
+        }
+        String mode = prefs.activationMode();
+        // ① 先读本次唯一激活日志（纯 Java 本地读，不依赖 Shizuku；在任何超时/等待之前）：命中直接 DONE
+        if (g4LocalActLogDone(N, bootBefore, mode)) return R_STOP;
+        // ② 本地日志未完成：Shizuku ready 且 probe156.out 通过 all done + ka=0 + ir=0 + mg=0 → g4ResumeAfterExploit
+        if (ShizukuShell.ready()) {
+            String out = "";
+            try {
+                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/probe156.out 2>/dev/null", 20);
+                out = pr == null || pr.out == null ? "" : pr.out;
+            } catch (Throwable ignored) {}
+            if (out.contains("all done")) {
+                boolean ka = out.contains("ka=0"), ir = out.contains("ir=0"), mg = out.contains("mg=0");
+                if (ka && ir && mg) {
+                    if (sameLocalBoot(bootBefore)) {
+                        log("[g4] 恢复：probe156.out 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
+                        return g4ResumeAfterExploit(N, bootBefore);
+                    }
+                } else {
+                    log("[g4] all done 但 ka/ir/mg 校验未通过（不可误报成功）：ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "；tail: " + lastLines(out, 3));
+                    return g4HandleFailure(N, bootBefore, "all done 但 ka/ir/mg 校验未通过（ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "）");
+                }
+            }
+        }
+        // ③ 以上都不成立才处理超时/等待：Shizuku 未 ready 且无本地 ACT_DONE → 保持 WAIT（inFlight 保留），不判超时
+        if (!ShizukuShell.ready()) {
+            setState(ShizukuShell.ping() ? Tune.ST_WAIT_PERM : Tune.ST_WAIT_SHIZUKU);
+            return R_STOP;
+        }
+        long started = prefs.windowStartedWall();
+        if (started > 0 && System.currentTimeMillis() - started >= 150_000L) {
+            return g4HandleFailure(N, bootBefore, "恢复判定：g4 已超时（150s）");
+        }
+        long deadline = SystemClock.uptimeMillis() + 150_000L;
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (!prefs.retryActive()) { setState(Tune.ST_STOPPED); return R_STOP; }
+            String lb2 = readBootIdLocal();
+            if (!lb2.isEmpty() && !bootBefore.isEmpty() && !lb2.equals(bootBefore)) {
+                log("[g4] 失败：boot_id 变化（恢复等待中）");
+                if (!advanceAttempt(N)) return R_STOP;
+                return R_CONTINUE;
+            }
+            // 每轮先看本地激活日志（不依赖 Shizuku）
+            if (g4LocalActLogDone(N, bootBefore, mode)) return R_STOP;
+            try {
+                ShizukuShell.Res pr = ShizukuShell.sh("cat /data/local/tmp/cb1/probe156.out 2>/dev/null", 20);
+                String out = pr.out == null ? "" : pr.out;
+                if (out.contains("all done")) {
+                    boolean ka = out.contains("ka=0"), ir = out.contains("ir=0"), mg = out.contains("mg=0");
+                    if (!(ka && ir && mg)) {
+                        log("[g4] all done 但 ka/ir/mg 校验未通过（不可误报成功）：ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "；tail: " + lastLines(out, 3));
+                        return g4HandleFailure(N, bootBefore, "all done 但 ka/ir/mg 校验未通过（ka=0:" + ka + " ir=0:" + ir + " mg=0:" + mg + "）");
+                    }
+                    if (sameLocalBoot(bootBefore)) {
+                        log("[g4] 恢复：probe156.out 校验通过（all done + ka=0 + ir=0 + mg=0，boot 未变）");
+                        return g4ResumeAfterExploit(N, bootBefore);
+                    }
+                }
+            } catch (Throwable ignored) {}
+            sleepQuiet(2500);
+        }
+        return g4HandleFailure(N, bootBefore, "恢复等待超时（150s 内 probe156.out 未出现 all done）");
+    }
+
+    /**
+     * g4 本次唯一激活日志是否已完成（App Java 本地读，不依赖 Shizuku）：
+     *  zygote → g4_activate_<N>_<boot6>.log 同时含 G4_ACT_START + 独立行 ACT_DONE；soft → g4_soft_activate_<N>_<boot6>.log 含独立行 ACT_DONE；
+     *  且 sameLocalBoot(bootBefore) → g4Done(N,"g4_actlog",…) 并返回 true。
+     */
+    private boolean g4LocalActLogDone(int N, String bootBefore, String mode) {
+        String actLogPath = g4ActLogPath(N, bootBefore, mode);
+        String actLog = readG4ActLog(actLogPath);
+        if (actLog.isEmpty()) return false;
+        if (!hasStandaloneActDone(actLog)) return false;
+        if (!"soft".equals(mode) && !actLog.contains("G4_ACT_START")) return false;
+        if (!sameLocalBoot(bootBefore)) return false;
+        String actLogName = actLogPath.substring(actLogPath.lastIndexOf('/') + 1);
+        log("[g4][恢复] 激活日志确认（" + actLogName + ("soft".equals(mode) ? " 含独立行 ACT_DONE" : " 含 G4_ACT_START + 独立行 ACT_DONE") + "，同一 boot）→ DONE（不依赖 Shizuku）");
+        g4Done(N, "g4_actlog", "激活日志确认（" + actLogName + ("soft".equals(mode) ? " ACT_DONE" : " G4_ACT_START + ACT_DONE") + "，恢复判定）");
+        return true;
+    }
+
+    /**
+     * g4 exploit 成功后按当前激活方式收尾：
+     *  none  → g4NoActivateSuccess（ST_NO_ACTIVATE，不执行激活）；
+     *  zygote → detached 执行独立脚本 g4_activate.sh：`$KS debug su` 管道里 `setsid /system/bin/sh g4_activate.sh > 唯一日志 2>&1 < /dev/null &`，
+     *           该 shell 命令迅速返回；日志 /data/local/tmp/lspriv/g4_activate_<N>_<boot6>.log（含 G4_ACT_START + 末尾独立行 ACT_DONE）；
+     *           脚本用 setsid 脱离会话，stop zygote 把 App/Shizuku 杀掉也不会中断后半段 start zygote；
+     *  soft  → 同样 detached 执行 activate_soft.sh（唯一日志 g4_soft_activate_<N>_<boot6>.log）；
+     * 然后进入 g4ConfirmActivation（读唯一激活日志 / 探针确认；不误报 DONE）。
+     */
+    private int g4AfterExploitSuccess(int N, String bootBefore) {
+        String mode = prefs.activationMode();
+        if ("none".equals(mode)) {
+            log("[g4] activation=none → 不执行任何激活操作");
+            g4NoActivateSuccess(N);
+            return R_STOP;
+        }
+        if ("zygote".equals(mode)) {
+            String actLog = g4ActLogPath(N, bootBefore, "zygote");
+            log("[g4] activation=zygote（detached：$KS debug su → setsid /system/bin/sh " + Tune.G4_ACTIVATE_SH + " > " + actLog + " 2>&1 < /dev/null &）");
+            try {
+                // 先写 g4 专用激活脚本（Tune.ACTIVATE_SCRIPT 步骤 + 开头 G4_ACT_START + 末尾 echo ACT_DONE）并 chmod 755
+                ShizukuShell.sh("rm -f '" + Tune.G4_ACTIVATE_SH + "'", 20);
+                ShizukuShell.writePipe(Tune.G4_ACTIVATE_SH, Tune.G4_ACTIVATE_SCRIPT.getBytes(StandardCharsets.UTF_8));
+                ShizukuShell.Res ach = ShizukuShell.sh("chmod 755 '" + Tune.G4_ACTIVATE_SH + "' && test -x '" + Tune.G4_ACTIVATE_SH + "'; echo G4_SH_RC=$?", 20);
+                if (ach.out == null || !ach.out.contains("G4_SH_RC=0")) {
+                    log("[g4] 写/校验 g4_activate.sh 失败: " + ach.all());
+                    return g4ActivationFailed(N, bootBefore, "写/校验 g4_activate.sh 失败");
+                }
+                // detached 启动（$KS debug su 喂一条后台命令即返回；setsid 脱离会话，脚本自己跑完 stop/start zygote + ACT_DONE）
+                String inner = "setsid /system/bin/sh " + Tune.G4_ACTIVATE_SH + " > " + actLog + " 2>&1 < /dev/null &";
+                String cmd = "printf '%s\\n' '" + inner + "' | '" + Tune.KS_PATH + "' debug su";
+                ShizukuShell.Res ar = ShizukuShell.sh(cmd, 30);
+                String ao = ar == null || ar.out == null ? "" : ar.out;
+                log("[g4] zygote activation 已 detached 启动（$KS debug su 返回 rc=" + (ar == null ? -1 : ar.rc) + (ao.trim().isEmpty() ? "" : " out=" + lastLines(ao, 2)) + "）；等待确认日志 " + actLog);
+            } catch (Throwable t) {
+                log("[g4] activation=zygote detached 启动异常: " + t);
+                return g4ActivationFailed(N, bootBefore, "zygote detached 启动异常: " + t);
+            }
+        } else {
+            // soft（ksud soft-reboot wrapper）：同样 detached 执行 activate_soft.sh（唯一日志 g4_soft_activate_<N>_<boot6>.log）
+            String actLog = g4ActLogPath(N, bootBefore, "soft");
+            log("[g4] activation=soft（detached：$KS debug su → setsid /system/bin/sh " + Tune.SOFT_ACTIVATE_WRAPPER + " > " + actLog + " 2>&1 < /dev/null &）");
+            try {
+                ShizukuShell.sh("rm -f '" + Tune.SOFT_ACTIVATE_WRAPPER + "'", 20);
+                ShizukuShell.writePipe(Tune.SOFT_ACTIVATE_WRAPPER, Tune.SOFT_ACTIVATE_WRAPPER_SCRIPT.getBytes(StandardCharsets.UTF_8));
+                ShizukuShell.Res ach = ShizukuShell.sh("chmod 755 '" + Tune.SOFT_ACTIVATE_WRAPPER + "' && test -x '" + Tune.SOFT_ACTIVATE_WRAPPER + "'; echo SOFT_WRAPPER_RC=$?", 20);
+                if (ach.out == null || !ach.out.contains("SOFT_WRAPPER_RC=0")) {
+                    log("[g4] 写/校验 activate_soft.sh 失败: " + ach.all());
+                    return g4ActivationFailed(N, bootBefore, "写/校验 activate_soft.sh 失败");
+                }
+                String inner = "setsid /system/bin/sh " + Tune.SOFT_ACTIVATE_WRAPPER + " > " + actLog + " 2>&1 < /dev/null &";
+                String cmd = "printf '%s\\n' '" + inner + "' | '" + Tune.KS_PATH + "' debug su";
+                ShizukuShell.Res ar = ShizukuShell.sh(cmd, 30);
+                String ao = ar == null || ar.out == null ? "" : ar.out;
+                log("[g4] soft activation 已 detached 启动（$KS debug su 返回 rc=" + (ar == null ? -1 : ar.rc) + (ao.trim().isEmpty() ? "" : " out=" + lastLines(ao, 2)) + "）；等待确认日志 " + actLog);
+            } catch (Throwable t) {
+                log("[g4] activation=soft detached 启动异常: " + t);
+                return g4ActivationFailed(N, bootBefore, "soft detached 启动异常: " + t);
+            }
+        }
+        return g4ConfirmActivation(N, bootBefore, mode);
+    }
+
+    /** 独立行 ACT_DONE（trim 后整行相等）。 */
+    private static boolean hasStandaloneActDone(String txt) {
+        if (txt == null || txt.isEmpty()) return false;
+        for (String line : txt.split("\\r?\\n")) {
+            if ("ACT_DONE".equals(line.trim())) return true;
+        }
+        return false;
+    }
+
+    /** 读 g4 激活唯一日志（App Java 直接读 App 外部 files 目录下文件，不依赖 Shizuku；读不到返回 ""）。 */
+    private static String readG4ActLog(String path) {
+        return readAll(new File(path));
+    }
+
+    /**
+     * g4 激活唯一日志路径：App 外部 files 目录（getExternalFilesDir(null) 的绝对路径，动态取；不硬编码包名/用户号）。
+     * 原因：/data/local/tmp/lspriv 下的日志 App(untrusted_app) 被 SELinux 拒读；root 经 $KS debug su 可写 App 外部 files 目录且属主变 app uid，App 用 File 直接可读。
+     */
+    private String g4ActLogPath(int N, String bootBefore, String mode) {
+        File ext = getExternalFilesDir(null);
+        String dir;
+        if (ext != null) {
+            try { ext.mkdirs(); } catch (Throwable ignored) {}
+            dir = ext.getAbsolutePath();
+        } else {
+            dir = Tune.DEVICE_DIR; // 极端兜底（正常走 App 外部 files 目录）
+        }
+        return "soft".equals(mode) ? Tune.g4SoftActivateLogPath(dir, N, bootBefore) : Tune.g4ActivateLogPath(dir, N, bootBefore);
+    }
+
+    /** 本次 g4 激活是否已开始（唯一激活日志已存在且内容匹配）：zygote 需含 G4_ACT_START；soft 日志非空即可。 */
+    private boolean g4ActLogStarted(int N, String bootBefore, String mode) {
+        String path = g4ActLogPath(N, bootBefore, mode);
+        String txt = readG4ActLog(path);
+        if (txt.isEmpty()) return false;
+        if ("soft".equals(mode)) return true;
+        return txt.contains("G4_ACT_START");
+    }
+
+    /**
+     * g4 exploit 已成功后的恢复入口（App 被杀/服务重启后走 recoverG4InFlight）：
+     * none → g4NoActivateSuccess；zygote/soft：若本次唯一激活日志已存在（激活已开始）→ 只等确认、不重复执行激活脚本；否则才执行一次（detached）。
+     */
+    private int g4ResumeAfterExploit(int N, String bootBefore) {
+        String mode = prefs.activationMode();
+        if ("none".equals(mode)) {
+            log("[g4] activation=none → 不执行任何激活操作");
+            g4NoActivateSuccess(N);
+            return R_STOP;
+        }
+        if (g4ActLogStarted(N, bootBefore, mode)) {
+            log("[g4][恢复] 本次激活已开始（唯一激活日志已存在）→ 只等确认，不重复执行激活脚本");
+            return g4ConfirmActivation(N, bootBefore, mode);
+        }
+        return g4AfterExploitSuccess(N, bootBefore);
+    }
+
+    /**
+     * g4 成功后的激活确认（zygote/soft，最多 ~90s）：
+     *  ① 本次唯一激活日志（/data/local/tmp/lspriv/g4_activate_<N>_<boot6>.log 或 g4_soft_activate_<N>_<boot6>.log，App Java 直接读）：
+     *     zygote 需同时含 `G4_ACT_START` 与独立行 `ACT_DONE`；soft 需独立行 `ACT_DONE`；且本地 boot_id 未变（同一 boot）。
+     *     不再使用旧 .auto_activate.log 的 ACT_DONE（可能来自旧 boot/旧 attempt，不能当本次确认）。
+     *  ② Shizuku 探针 lspd/zygiskd64（Shizuku 可用时）。
+     * 命中 → DONE（confirmSource=g4_actlog / g4_probe）；超时/失败 → 不误报 DONE，保持可重试（g4ActivationFailed）。
+     */
+    private int g4ConfirmActivation(int N, String bootBefore, String mode) {
+        long deadline = SystemClock.uptimeMillis() + 90_000L;
+        int pi = 0;
+        String actLogPath = g4ActLogPath(N, bootBefore, mode);
+        String actLogName = actLogPath.substring(actLogPath.lastIndexOf('/') + 1);
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (!prefs.retryActive()) { setState(Tune.ST_STOPPED); return R_STOP; }
+            String lb = readBootIdLocal();
+            if (!lb.isEmpty() && !bootBefore.isEmpty() && !lb.equals(bootBefore)) {
+                log("[g4] 失败：激活确认期间 boot_id 变化（local " + Tune.shortBoot(lb) + " vs 开始时 " + Tune.shortBoot(bootBefore) + "）");
+                if (!advanceAttempt(N)) return R_STOP;
+                return R_CONTINUE;
+            }
+            // ① 本次唯一激活日志（不复用旧 .auto_activate.log）
+            String actLog = readG4ActLog(actLogPath);
+            if (sameLocalBoot(bootBefore)) {
+                boolean doneLine = hasStandaloneActDone(actLog);
+                if ("soft".equals(mode)) {
+                    if (doneLine) {
+                        log("[g4] 激活日志确认（" + actLogName + " 含独立行 ACT_DONE，同一 boot）→ DONE");
+                        g4Done(N, "g4_actlog", "激活日志确认（" + actLogName + " ACT_DONE）");
+                        return R_STOP;
+                    }
+                } else if (actLog.contains("G4_ACT_START") && doneLine) {
+                    log("[g4] 激活日志确认（" + actLogName + " 含 G4_ACT_START + 独立行 ACT_DONE，同一 boot）→ DONE");
+                    g4Done(N, "g4_actlog", "激活日志确认（" + actLogName + " G4_ACT_START + ACT_DONE）");
+                    return R_STOP;
+                }
+            }
+            // ② Shizuku 探针（Shizuku 可用时）
+            if (ShizukuShell.ready()) {
+                pi++;
+                Probe p2 = probe();
+                if (p2.ok) {
+                    if (!p2.boot.equals(bootBefore)) {
+                        return afterLostBoot(N, bootBefore, p2.boot, "g4 探针#" + pi);
+                    }
+                    log("[g4] 探针#" + pi + " boot=" + Tune.shortBoot(p2.boot) + " ksu=" + p2.ksu + " lspd=" + (p2.hasLspd ? "✓" : "-") + " | " + p2.brief);
+                    if (p2.hasLspd) {
+                        g4Done(N, "g4_probe", "探针确认 lspd/zygiskd64");
+                        return R_STOP;
+                    }
+                } else {
+                    log("[g4] 探针#" + pi + " 暂不可用（Shizuku 掉线/命令失败），继续等");
+                }
+            }
+            sleepQuiet(3000);
+        }
+        return g4ActivationFailed(N, bootBefore, "激活确认超时（" + ("soft".equals(mode) ? "soft-reboot" : "zygote") + " 后 90s 内唯一激活日志未确认且探针未命中 lspd）");
+    }
+
+    /** g4 exploit 成功 + 激活已确认（zygote/soft）：DONE；confirmSource=g4_probe/g4_local（与 lspriv 区分）。 */
+    private void g4Done(int N, String src, String desc) {
+        prefs.setInFlight(false);
+        prefs.setRetryActive(false);
+        setState(Tune.ST_DONE);
+        prefs.setConfirmSource(src);
+        log("[✓] attempt " + N + " 完成：g4 exploit + KernelSU + LSPosed 已激活（" + desc + "，未重启设备）");
+        logPidSnapshot("g4-done");
+    }
+
+    /** g4 exploit 成功 + activationMode=none：ST_NO_ACTIVATE（confirmSource=g4_none），不执行激活。 */
+    private void g4NoActivateSuccess(int N) {
+        prefs.setInFlight(false);
+        prefs.setRetryActive(false);
+        setState(Tune.ST_NO_ACTIVATE);
+        prefs.setConfirmSource("g4_none");
+        log("[✓] g4 exploit 完成：KernelSU 已加载，按设置未执行激活操作（未停/启 zygote，LSPosed 未加载）");
+        logPidSnapshot("g4-done");
+    }
+
+    /** g4 激活失败/未确认：记录错误、不误报 DONE；保守按现有失败/重试/重启逻辑。 */
+    private int g4ActivationFailed(int N, String bootBefore, String reason) {
+        log("[g4] 激活失败/未确认：" + reason + "（不误报 DONE，保持可重试）");
+        return g4HandleFailure(N, bootBefore, "g4 激活未确认: " + reason);
+    }
+
+    /** g4 失败（同 boot/超时/启动失败/激活失败）：advanceAttempt + reboot（boot 已变 → 直接下一 attempt；Shizuku 不可用 → WAIT 保留 inFlight）。 */
+    private int g4HandleFailure(int N, String bootBefore, String reason) {
+        log("[g4] 失败：" + reason);
+        if (!ShizukuShell.ready()) {
+            setState(ShizukuShell.ping() ? Tune.ST_WAIT_PERM : Tune.ST_WAIT_SHIZUKU);
+            return R_STOP;
+        }
+        String bootNow = ShizukuShell.bootId();
+        if (bootNow.isEmpty()) { setState(Tune.ST_WAIT_SHIZUKU); return R_STOP; }
+        if (!bootNow.equals(bootBefore)) {
+            log("[g4] boot 已变化 " + Tune.shortBoot(bootBefore) + " → " + Tune.shortBoot(bootNow) + "（设备已重启过，不再重启）");
+            if (!advanceAttempt(N)) return R_STOP;
+            return R_CONTINUE;
+        }
+        if (!advanceAttempt(N)) return R_STOP;
+        setState(Tune.ST_WAIT_REBOOT);
+        log("[g4] [reboot] 同 boot 未成功（旧 g4 快速方案），尝试重启设备…");
+        ShizukuShell.Res rb = ShizukuShell.sh("reboot", 15);
+        log("[reboot] reboot 返回 rc=" + rb.rc + (rb.err == null || rb.err.trim().isEmpty() ? "" : " err=" + rb.err.trim()));
+        if (rb.rc != 0) log("[!] reboot 失败/未生效，请手动重启设备；重启后自动继续下一 attempt");
+        for (int i = 0; i < 30; i++) {
+            sleepQuiet(3000);
+            if (!prefs.retryActive()) return R_STOP;
+            if (!ShizukuShell.ping()) break;
+            String bn = ShizukuShell.bootId();
+            if (!bn.isEmpty() && !bn.equals(bootBefore)) {
+                log("[reboot] 检测到 boot 变化 " + Tune.shortBoot(bootBefore) + " → " + Tune.shortBoot(bn) + "，设备已重启");
+                break;
+            }
+            if (i == 10 || i == 20) {
+                log("[reboot] 还没重启，再发一次 reboot");
+                ShizukuShell.sh("reboot", 10);
+            }
+        }
+        setState(Tune.ST_WAIT_REBOOT);
+        log("[reboot] 若设备未自动重启，请手动重启；重启后会继续下一 attempt（当前等待 Shizuku/BOOT_COMPLETED）");
+        return R_STOP;
     }
 
     // ---------------------------------------------------------------- failure handling
@@ -765,6 +1491,26 @@ public class RetryService extends Service {
     private int activateAndProbe(int N, String bootBefore) {
         setState(Tune.ST_ACTIVATING);
         log("[激活] 检查当前状态（期望 boot=" + Tune.shortBoot(bootBefore) + "，先看 watcher marker/probe）");
+        // 本地成功判据（不依赖 Shizuku）：runlog W5 + .auto_activate.log ACT_DONE + 同一 boot → 直接 DONE
+        if (localConfirmed(N, bootBefore)) return R_STOP;
+        if (!ShizukuShell.ready()) {
+            // Shizuku 未运行/未授权（软重启后 Shizuku 会掉）：读本地日志等 ACT_DONE 出现 → 直接 DONE；超时保持 WAIT（inFlight 保留）
+            log("[激活] Shizuku 未就绪 → 读本地日志等 ACT_DONE（不依赖 Shizuku）");
+            long dl = SystemClock.uptimeMillis() + Tune.WATCH_WAIT_MS;
+            while (SystemClock.uptimeMillis() < dl) {
+                if (!prefs.retryActive()) { setState(Tune.ST_STOPPED); return R_STOP; }
+                if (localConfirmed(N, bootBefore)) return R_STOP;
+                if (ShizukuShell.ready()) break; // Shizuku 起来了 → 继续原 probe 流程
+                sleepQuiet(1000);
+            }
+            if (localConfirmed(N, bootBefore)) return R_STOP;
+            if (!ShizukuShell.ready()) {
+                setState(ShizukuShell.ping() ? Tune.ST_WAIT_PERM : Tune.ST_WAIT_SHIZUKU);
+                log("[激活] 等本地 ACT_DONE 超时/未出现且 Shizuku 未就绪 → 保持 WAIT（inFlight=true；Shizuku 启动或 App 重开后再判）");
+                return R_STOP;
+            }
+            setState(Tune.ST_ACTIVATING);
+        }
         File ext = getExternalFilesDir(null);
         File marker = ext == null ? null : new File(ext, "watch_activate_" + N + ".log");
 
@@ -811,6 +1557,7 @@ public class RetryService extends Service {
                             + " lspd=- marker=" + (mDone ? "WATCH_DONE" : (m.isEmpty() ? "无" : "有但未完成")));
                 }
             }
+            if ((!p2.ok || !p2.hasLspd) && localConfirmed(N, bootBefore)) return R_STOP;
             if (mDone && !sawDone) {
                 sawDone = true;
                 log("[激活] watcher marker=WATCH_DONE（激活脚本已跑完）；继续探针确认，不再重复激活");
@@ -858,6 +1605,7 @@ public class RetryService extends Service {
             } else {
                 log("[探针#" + pi + "] 失败（Shizuku 暂不可用）");
             }
+            if (localConfirmed(N, bootBefore)) return R_STOP;
             sleepQuiet(Tune.PROBE_INTERVAL_MS);
         }
 

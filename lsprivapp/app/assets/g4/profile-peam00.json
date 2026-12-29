@@ -1,0 +1,18 @@
+{
+ "name": "peam00",
+ "image_base": "0xffffff8008080000",
+ "init_task": "0xffffff800ac2a940",
+ "init_cred": "0xffffff800ac362f0",
+ "selinux_state": "0xffffff800b2159a0",
+ "copy_from_user": "0xffffff80080896c0",
+ "do_ipv6_setsockopt": "0xffffff80095dc4ac",
+ "task_real_cred": "0x7d0",
+ "task_cred": "0x7d8",
+ "fair_sched_class": "0xffffff800970d090",
+ "oracle": "0xffffff800ac33388",
+ "oracle2": "0xffffff800abb3938",
+ "oracle3": "0xffffff800ac77cc8",
+ "cpu_pct": "0xffffff800abb3944",
+ "cpu_pct_m": "0xffffff800ac33448",
+ "paranoid_tbl": "0xffffff800a9d3848"
+}

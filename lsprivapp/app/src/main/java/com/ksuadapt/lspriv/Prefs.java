@@ -118,6 +118,49 @@ public class Prefs {
     }
 
     // ---- 执行策略（"auto" = KASLR image 优先、旧候选兜底；"memstart" = 旧候选 pick=5 兼容模式） ----
-    public String strategy() { return sp.getString("strategy", "auto"); }
-    public void setStrategy(String v) { sp.edit().putString("strategy", v == null ? "auto" : v).commit(); }
+    // strategy：auto / memstart / g4 / permissive（未知值归 auto；旧 "soft" → auto）
+    public String strategy() {
+        String v = sp.getString("strategy", "auto");
+        if ("memstart".equals(v) || "g4".equals(v) || "permissive".equals(v)) return v;
+        return "auto";
+    }
+    public void setStrategy(String v) {
+        sp.edit().putString("strategy", ("memstart".equals(v) || "g4".equals(v) || "permissive".equals(v)) ? v : "auto").commit();
+    }
+
+    // ---- 激活方式（"zygote" = 标准 stop/start zygote（默认）；"soft" = 软重启（ksud soft-reboot）；"none" = 不执行任何激活操作（只跑 exploit）） ----
+    // 旧值/未知值归一为 "zygote"。
+    public String activationMode() {
+        String v = sp.getString("activationMode", "zygote");
+        if ("none".equals(v)) return "none";
+        if ("soft".equals(v)) return "soft";
+        return "zygote";
+    }
+    public void setActivationMode(String v) {
+        sp.edit().putString("activationMode", ("none".equals(v) || "soft".equals(v)) ? v : "zygote").commit();
+    }
+
+    // ---- 确认来源（"local" = 本地 .auto_activate.log ACT_DONE；"probe" = Shizuku 探针 lspd/zygiskd64） ----
+    public String confirmSource() { return sp.getString("confirmSource", ""); }
+    public void setConfirmSource(String v) { sp.edit().putString("confirmSource", v == null ? "" : v).commit(); }
+
+    // ---- 防黑屏（开始前保存三项原始系统设置并临时调整；结束/下次连接时恢复） ----
+    public boolean antiBlackout() { return sp.getBoolean("antiBlackout", true); }
+    public void setAntiBlackout(boolean v) { sp.edit().putBoolean("antiBlackout", v).commit(); }
+    public boolean antiBlackoutSaved() { return sp.getBoolean("antiBlackoutSaved", false); }
+    public String antiBlackoutOrigTimeout() { return sp.getString("antiBlackoutOrigTimeout", ""); }
+    public String antiBlackoutOrigStay() { return sp.getString("antiBlackoutOrigStay", ""); }
+    public String antiBlackoutOrigLock() { return sp.getString("antiBlackoutOrigLock", ""); }
+    public void saveAntiBlackoutOrig(String timeout, String stay, String lock) {
+        sp.edit().putBoolean("antiBlackoutSaved", true)
+                .putString("antiBlackoutOrigTimeout", timeout == null ? "" : timeout)
+                .putString("antiBlackoutOrigStay", stay == null ? "" : stay)
+                .putString("antiBlackoutOrigLock", lock == null ? "" : lock)
+                .commit();
+    }
+    public void clearAntiBlackoutSaved() {
+        sp.edit().putBoolean("antiBlackoutSaved", false)
+                .putString("antiBlackoutOrigTimeout", "").putString("antiBlackoutOrigStay", "").putString("antiBlackoutOrigLock", "")
+                .commit();
+    }
 }
